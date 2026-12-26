@@ -1,0 +1,14 @@
+{
+  "name": "maomao-desktop-pet",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Antigravity 直控哈基米桌面猫猫插件（复用 Coopanion 桌宠引擎，联动猫猫专注守护）",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "electron": "^44.13.3",
+    "koffi": "^2.10.0",
+    "ws": "^8.18.0",
+    "zod": "^3.24.0"
+  }
+}

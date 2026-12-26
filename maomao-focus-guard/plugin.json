@@ -1,0 +1,13 @@
+{
+  "name": "maomao-focus-guard",
+  "displayName": "猫猫专注守护",
+  "version": "1.0.0",
+  "description": "猫猫全链路自律监督插件：双层常驻守护、B站源头净化与主猫猫灰区审理、Windows 进程监控、安卓 USB ADB 手机联动、高摩擦防反悔冷却解锁与 Antigravity 侧栏监控工作台。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开猫猫专注守护面板",
+    "猫猫，帮我开启 50 分钟的微机原理复习专注模式",
+    "查看我今天的学习专注报告和待审请求",
+    "猫猫，刚才浏览器拦住的那个 B 站视频是正经网课，帮我审一下批个放行条吧"
+  ]
+}

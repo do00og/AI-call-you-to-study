@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>猫猫专注守护 · 拦截保护</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at top, #2e1065, #0f172a 65%);
+      color: #f5f3ff; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      padding: 24px;
+    }
+    .panel {
+      max-width: 520px; width: 100%; border-radius: 20px; padding: 28px;
+      background: rgba(30, 27, 75, 0.78); border: 1px solid rgba(196, 181, 253, 0.35);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); text-align: center;
+    }
+    .cat { font-size: 46px; margin-bottom: 8px; }
+    h1 { margin: 0 0 10px; font-size: 20px; }
+    .reason { color: #ddd6fe; font-size: 14px; line-height: 1.7; margin: 0 0 16px; }
+    .meta {
+      background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(167, 139, 250, 0.25);
+      border-radius: 12px; padding: 12px; font-size: 13px; color: #c4b5fd; margin-bottom: 18px;
+      text-align: left; word-break: break-all;
+    }
+    .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .ask-box {
+      margin: 0 0 18px; padding: 14px; border-radius: 14px;
+      background: rgba(124, 58, 237, 0.14); border: 1px solid rgba(196, 181, 253, 0.32);
+      text-align: left;
+    }
+    .ask-box label { display: block; font-size: 12px; color: #ddd6fe; margin-bottom: 8px; }
+    .ask-row { display: flex; gap: 8px; }
+    .ask-row input {
+      flex: 1; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(196, 181, 253, 0.35);
+      background: rgba(15, 23, 42, 0.72); color: #f5f3ff; font-size: 13px; outline: none;
+    }
+    .ask-row input:focus { border-color: #a78bfa; }
+    .ask-status { margin-top: 8px; font-size: 12px; color: #c4b5fd; min-height: 16px; }
+    button {
+      padding: 10px 18px; border-radius: 10px; border: 1px solid transparent;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .primary { background: #7c3aed; color: #fff; }
+    .primary:hover { background: #6d28d9; }
+    .ghost { background: transparent; color: #e9d5ff; border-color: rgba(196, 181, 253, 0.4); }
+    .tip { margin-top: 16px; font-size: 12px; color: #a5b4fc; }
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <div class="cat" id="cat-icon">🐱✨</div>
+    <h1 id="heading">猫猫先帮你把这里挡住啦</h1>
+    <p class="reason" id="reason"></p>
+    <div class="meta" id="meta" hidden></div>
+    <div class="ask-box" id="ask-box" hidden>
+      <label for="ask-reason">不想切回 Antigravity？直接向桌面小猫猫说明理由申请放行：</label>
+      <div class="ask-row">
+        <input id="ask-reason" type="text" placeholder="例如：刚学完休息逛15分钟 / 查复习资料" />
+        <button class="primary" id="btn-ask-pet" type="button">🐾 呼叫桌面猫猫审理</button>
+      </div>
+      <div class="ask-status" id="ask-status"></div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="btn-back">乖乖关闭，回去继续复习 ✨</button>
+      <button class="ghost" id="btn-retry" hidden>猫猫已批放行条，重新打开</button>
+    </div>
+    <div class="tip" id="tip"></div>
+  </main>
+  <script src="blocked.js"></script>
+</body>
+</html>

@@ -1,0 +1,431 @@
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables
+} from '@modelcontextprotocol/ext-apps';
+
+const SUBJECT_PRESETS = [
+  '微机原理',
+  '电路原理',
+  '控制原理',
+  '流体力学与传热学',
+  '机械设计',
+  '机械制造基础',
+  'RoboMaster'
+];
+
+const MOOD_INFO = {
+  happy: { emoji: '🐱✨', label: '猫猫开心陪伴中', desc: '耳朵软软晃着，陪你一步一步稳稳推进～' },
+  proud: { emoji: '🌟😺', label: '猫猫超骄傲夸夸', desc: '今天已经顺利完成专注轮次啦，给你大大的赞！' },
+  alert: { emoji: '👀🐾', label: '猫猫歪头盯紧中', desc: '发现待审灰区请求或轻微波动，快回来把关一下哦～' },
+  strict: { emoji: '🛡️😾', label: '猫猫鼓腮严防中', desc: '护盾/拦截已触发！深呼吸十秒，别被多巴胺带跑啦！' }
+};
+
+let currentState = null;
+let selectedSubject = '微机原理';
+let selectedMinutes = 50;
+let pollTimer = null;
+let countdownTimer = null;
+let statusMessage = '';
+let unlockMode = 'quiz';
+let unlockAnswers = ['', ''];
+let unlockPledgeInput = '';
+
+const app = new App({ name: '猫猫专注守护', version: '1.0.0' }, {});
+
+function fmtMMSS(totalSeconds) {
+  const s = Math.max(0, Math.floor(totalSeconds || 0));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function setFeedback(msg) {
+  statusMessage = msg || '';
+  render();
+}
+
+async function callTool(name, args = {}) {
+  try {
+    const res = await app.callServerTool({ name, arguments: args });
+    if (res?.structuredContent) {
+      currentState = res.structuredContent;
+    }
+    const text = res?.structuredContent?.message || res?.structuredContent?.feedback || '';
+    if (text) statusMessage = text;
+    render();
+    return res;
+  } catch (err) {
+    setFeedback(`操作失败：${err?.message || err}`);
+    return null;
+  }
+}
+
+async function pollState() {
+  if (!app.getHostCapabilities()?.serverTools) return;
+  try {
+    const res = await app.callServerTool({ name: 'app_poll_state', arguments: {} });
+    if (res?.structuredContent) {
+      currentState = res.structuredContent;
+      render();
+    }
+  } catch {}
+}
+
+function canSendMessage() {
+  return Boolean(app.getHostCapabilities()?.message);
+}
+
+function render() {
+  const root = document.getElementById('app');
+  if (!root) return;
+
+  if (!currentState) {
+    root.innerHTML = `<div class="loading">✨ 猫猫正在唤醒专注守护面板...</div>`;
+    return;
+  }
+
+  const s = currentState;
+  const focus = s.focus || {};
+  const live = s.live || {};
+  const today = s.today || {};
+  const rules = s.rules || {};
+  const unlock = s.unlockFlow || {};
+  const pending = s.pendingReviews || [];
+  const mood = MOOD_INFO[live.mood] || MOOD_INFO.happy;
+
+  const focusMin = Math.round((today.focusSeconds || 0) / 60);
+  const distMin = Math.round((today.distractionSeconds || 0) / 60);
+
+  const subjectChips = SUBJECT_PRESETS.map(
+    (sub) => `<button class="chip ${selectedSubject === sub ? 'active' : ''}" data-action="pick-subject" data-value="${escapeHtml(sub)}">${escapeHtml(sub)}</button>`
+  ).join('');
+
+  const pendingHtml =
+    pending.length === 0
+      ? `<div class="muted small">当前没有灰区视频/网页等待审理，非常自律～</div>`
+      : pending
+          .map(
+            (r) => `
+        <div class="pending-item">
+          <div class="pending-title">《${escapeHtml(r.title)}》</div>
+          <div class="muted small">${escapeHtml(r.kind === 'bilibili' ? `B站 · ${r.zone || '未分区'} · UP: ${r.uploader || '未知'}` : `网页 · ${r.zone || ''}`)}</div>
+          <div class="row gap-sm mt-xs">
+            ${
+              canSendMessage()
+                ? `<button class="btn primary sm" data-action="ask-maomao-review" data-id="${escapeHtml(r.id)}" data-title="${escapeHtml(r.title)}">让对话里的猫猫审理</button>`
+                : ''
+            }
+            <button class="btn ghost sm" data-action="reject-review" data-id="${escapeHtml(r.id)}">算了，确实摸鱼</button>
+          </div>
+        </div>`
+          )
+          .join('');
+
+  let unlockHtml = '';
+  if (unlock.active && unlock.challenge) {
+    const left = unlock.remainingSeconds || 0;
+    const ready = left <= 0;
+    const quizFields = (unlock.challenge.questions || [])
+      .map(
+        (q, idx) => `
+        <div class="quiz-box">
+          <div class="quiz-q">${idx + 1}. [${escapeHtml(q.subject)}] ${escapeHtml(q.prompt)}</div>
+          <div class="quiz-opts">
+            ${(q.options || [])
+              .map(
+                (opt) => `
+              <button class="chip ${unlockAnswers[idx] === opt ? 'active' : ''}" data-action="pick-answer" data-qidx="${idx}" data-val="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`
+              )
+              .join('')}
+          </div>
+        </div>`
+      )
+      .join('');
+
+    unlockHtml = `
+      <section class="card warn-card">
+        <div class="card-head">
+          <h3>⏳ 高摩擦冷静冷却期</h3>
+          <span class="badge ${ready ? 'ok' : 'warn'}">${ready ? '冷却完成' : `还需冷静 ${fmtMMSS(left)}`}</span>
+        </div>
+        <p class="muted small">冲动往往只持续几分钟。等倒计时归零后，答对 2 道复习题或完整手打清醒语即可理性退出；现在回心转意随时可以点取消哦！</p>
+        <div class="row gap-sm mt-xs">
+          <button class="chip ${unlockMode === 'quiz' ? 'active' : ''}" data-action="set-unlock-mode" data-val="quiz">复习题解锁</button>
+          <button class="chip ${unlockMode === 'pledge' ? 'active' : ''}" data-action="set-unlock-mode" data-val="pledge">手打清醒语解锁</button>
+        </div>
+        ${
+          unlockMode === 'quiz'
+            ? quizFields
+            : `<div class="pledge-box">
+                <div class="small muted">请一字不差手打以下句子：</div>
+                <div class="pledge-target">${escapeHtml(unlock.challenge.pledge)}</div>
+                <input id="pledge-input" class="input" type="text" value="${escapeHtml(unlockPledgeInput)}" placeholder="在这里手打清醒承诺语..." />
+              </div>`
+        }
+        <div class="row gap-sm mt-sm">
+          <button class="btn danger" ${ready ? '' : 'disabled'} data-action="verify-unlock">${ready ? '提交校验并解锁' : `冷却中 (${fmtMMSS(left)})`}</button>
+          <button class="btn primary" data-action="cancel-unlock">算了，继续专注！</button>
+        </div>
+      </section>`;
+  }
+
+  root.innerHTML = `
+    <div class="wrap">
+      <header class="hero">
+        <div class="hero-top">
+          <div>
+            <div class="title">🐱 猫猫专注守护台</div>
+            <div class="subtitle">${mood.emoji} ${mood.label} · ${mood.desc}</div>
+          </div>
+          <span class="pill ${focus.active ? 'live' : ''}">${focus.active ? '专注守护中' : '24h 常驻护盾'}</span>
+        </div>
+        ${
+          focus.active
+            ? `<div class="timer-box">
+                <div class="timer-subject">当前目标：${escapeHtml(focus.subject)}${focus.paperMode ? ' · ✍️ 纸笔模式' : ''}</div>
+                <div class="timer-digits" id="timer-digits">${fmtMMSS(focus.remainingSeconds)}</div>
+                <div class="row gap-sm">
+                  <button class="btn ghost sm" data-action="toggle-paper">${focus.paperMode ? '关闭纸笔模式' : '切换纸笔做题模式'}</button>
+                  <button class="btn danger-outline sm" data-action="begin-early-exit">申请提前结束（3分钟冷却）</button>
+                </div>
+              </div>`
+            : ''
+        }
+      </header>
+
+      ${statusMessage ? `<div class="banner">${escapeHtml(statusMessage)}</div>` : ''}
+      ${unlockHtml}
+
+      <section class="card">
+        <div class="card-head">
+          <h3>📡 三端实时感知</h3>
+          <span class="muted small">守护端口 ${escapeHtml(s.daemonUrl || '127.0.0.1:17420')}</span>
+        </div>
+        <div class="grid-3">
+          <div class="stat-tile">
+            <div class="dot ${live.pcCategory === 'game' ? 'red' : 'green'}"></div>
+            <div class="tile-k">电脑前台</div>
+            <div class="tile-v" title="${escapeHtml(live.pcWindowTitle)}">${escapeHtml(live.pcProcessName || '等待守护')}</div>
+            <div class="muted tiny">空闲 ${Math.floor((live.pcIdleSeconds || 0) / 60)}m ${(live.pcIdleSeconds || 0) % 60}s</div>
+          </div>
+          <div class="stat-tile">
+            <div class="dot ${live.extensionConnected ? 'green' : 'amber'}"></div>
+            <div class="tile-k">浏览器扩展</div>
+            <div class="tile-v">${live.extensionConnected ? '在线守卫中' : '未连接'}</div>
+            <div class="muted tiny">${escapeHtml(live.browserDomain || '加载 extension/')}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="dot ${live.adbConnected ? (live.adbScreenOn ? 'amber' : 'green') : 'gray'}"></div>
+            <div class="tile-k">安卓手机 ADB</div>
+            <div class="tile-v">${live.adbConnected ? (live.adbScreenOn ? '亮屏使用中' : '已插线·息屏') : '未插线'}</div>
+            <div class="muted tiny">${escapeHtml(live.adbConnected ? live.adbForegroundLabel || live.adbDeviceId : '已启用空闲点名兜底')}</div>
+          </div>
+        </div>
+      </section>
+
+      ${
+        !focus.active
+          ? `<section class="card">
+              <div class="card-head"><h3>🚀 开启一轮专注</h3></div>
+              <div class="chips">${subjectChips}</div>
+              <div class="row gap-sm mt-sm">
+                <input id="custom-subject" class="input" value="${escapeHtml(selectedSubject)}" placeholder="自定义科目或任务..." />
+                <select id="duration-select" class="select">
+                  <option value="25" ${selectedMinutes === 25 ? 'selected' : ''}>25 分钟</option>
+                  <option value="50" ${selectedMinutes === 50 ? 'selected' : ''}>50 分钟</option>
+                  <option value="90" ${selectedMinutes === 90 ? 'selected' : ''}>90 分钟</option>
+                </select>
+              </div>
+              <div class="checks mt-sm">
+                <label class="check"><input id="chk-phone" type="checkbox" checked /> 手机已插线托管或放到够不着的地方</label>
+                <label class="check"><input id="chk-paper" type="checkbox" /> 纸笔做题模式（看教材算题不误报空闲）</label>
+              </div>
+              <button class="btn primary full mt-sm" data-action="start-focus">开始专注，让猫猫看住我 ✨</button>
+            </section>`
+          : ''
+      }
+
+      <section class="card">
+        <div class="card-head">
+          <h3>⚖️ 灰区待审队列（主猫猫批条子）</h3>
+          <span class="badge ${pending.length > 0 ? 'warn' : 'ok'}">${pending.length} 条</span>
+        </div>
+        ${pendingHtml}
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h3>📊 今日自律统计（${escapeHtml(today.date || '')}）</h3>
+        </div>
+        <div class="grid-4">
+          <div class="kpi"><div class="kpi-n">${focusMin}m</div><div class="kpi-l">累计专注</div></div>
+          <div class="kpi"><div class="kpi-n">${today.completedSessions || 0}</div><div class="kpi-l">完成轮次</div></div>
+          <div class="kpi"><div class="kpi-n">${today.shieldBlockedCount || 0}</div><div class="kpi-l">护盾挡下(脱敏)</div></div>
+          <div class="kpi"><div class="kpi-n">${(today.escapeEvents || []).length}</div><div class="kpi-l">逃逸记录</div></div>
+        </div>
+        <div class="muted tiny mt-xs">今日游戏/分心累计约 ${distMin} 分钟。护盾仅记次数，不存具体网址。</div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h3>🛡️ 快捷规则与隐私护盾</h3></div>
+        <div class="row gap-sm">
+          <input id="rule-input" class="input" placeholder="输入域名（如 example.com）或 UP 主名..." />
+        </div>
+        <div class="row gap-sm mt-xs wrap-row">
+          <button class="btn ghost sm" data-action="rule-add" data-kind="add_whitelist_uploader">+ 教学 UP 主白名单</button>
+          <button class="btn ghost sm" data-action="rule-add" data-kind="add_whitelist_domain">+ 学习站点白名单</button>
+          <button class="btn ghost sm" data-action="rule-add" data-kind="add_personal_nsfw_domain">+ 个人严禁域名(SHA-256脱敏)</button>
+        </div>
+        <div class="muted tiny mt-xs">
+          已启用：B站源头净化(${rules.bilibiliPurifyEnabled ? '开' : '关'}) · 24h护盾(${rules.nsfw24hShieldEnabled ? '开' : '关'}) · 自定义脱敏严禁域名 ${rules.customNsfwCount || 0} 条 · 白名单 UP 主 ${(rules.whitelistUploaders || []).length} 位
+        </div>
+      </section>
+    </div>
+  `;
+
+  bindEvents(root);
+}
+
+function bindEvents(root) {
+  root.querySelectorAll('[data-action]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      const act = el.getAttribute('data-action');
+      if (act === 'pick-subject') {
+        selectedSubject = el.getAttribute('data-value') || '微机原理';
+        render();
+      } else if (act === 'start-focus') {
+        const sub = document.getElementById('custom-subject')?.value?.trim() || selectedSubject;
+        const dur = Number(document.getElementById('duration-select')?.value || selectedMinutes);
+        const phoneIso = Boolean(document.getElementById('chk-phone')?.checked);
+        const paper = Boolean(document.getElementById('chk-paper')?.checked);
+        selectedSubject = sub;
+        selectedMinutes = dur;
+        await callTool('start_focus', {
+          subject: sub,
+          duration_minutes: dur,
+          phone_isolated: phoneIso,
+          paper_mode: paper
+        });
+      } else if (act === 'toggle-paper') {
+        await callTool('toggle_paper_mode', { enabled: !currentState?.focus?.paperMode });
+      } else if (act === 'begin-early-exit') {
+        unlockAnswers = ['', ''];
+        unlockPledgeInput = '';
+        await callTool('request_early_exit', { action: 'begin', purpose: 'early_exit' });
+      } else if (act === 'cancel-unlock') {
+        await callTool('request_early_exit', { action: 'cancel' });
+      } else if (act === 'set-unlock-mode') {
+        unlockMode = el.getAttribute('data-val') || 'quiz';
+        render();
+      } else if (act === 'pick-answer') {
+        const idx = Number(el.getAttribute('data-qidx'));
+        unlockAnswers[idx] = el.getAttribute('data-val') || '';
+        render();
+      } else if (act === 'verify-unlock') {
+        const pledgeVal = document.getElementById('pledge-input')?.value || unlockPledgeInput;
+        unlockPledgeInput = pledgeVal;
+        await callTool('request_early_exit', {
+          action: 'verify',
+          mode: unlockMode,
+          answers: unlockAnswers,
+          pledge_text: pledgeVal
+        });
+      } else if (act === 'ask-maomao-review') {
+        const id = el.getAttribute('data-id');
+        const title = el.getAttribute('data-title');
+        if (canSendMessage()) {
+          await app.sendMessage({
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `猫猫，请帮我审理待审请求 [${id}] 《${title}》，看看和当前专注任务有没有关系，决定要不要给我批限时放行条～`
+              }
+            ]
+          });
+          setFeedback(`已把《${title}》发给对话里的猫猫审理啦！`);
+        }
+      } else if (act === 'reject-review') {
+        const id = el.getAttribute('data-id');
+        await callTool('review_pending_request', {
+          review_id: id,
+          decision: 'reject',
+          maomao_note: '主动放弃摸鱼，乖乖回去复习！'
+        });
+      } else if (act === 'rule-add') {
+        const kind = el.getAttribute('data-kind');
+        const input = document.getElementById('rule-input');
+        const val = input?.value?.trim();
+        if (!val) {
+          setFeedback('先在输入框里填上域名或 UP 主名哦～');
+          return;
+        }
+        await callTool('manage_rules', { action: kind, value: val });
+        if (input) input.value = '';
+      }
+    });
+  });
+
+  const pledgeInput = document.getElementById('pledge-input');
+  if (pledgeInput) {
+    pledgeInput.addEventListener('input', (e) => {
+      unlockPledgeInput = e.target.value;
+    });
+  }
+}
+
+// 先注册回调再 connect，严格遵守 MCP App 规范
+app.ontoolinput = () => {
+  if (!currentState) render();
+};
+app.ontoolresult = (result) => {
+  if (result?.structuredContent) {
+    currentState = result.structuredContent;
+    render();
+  }
+};
+app.onhostcontextchanged = (ctx) => {
+  if (ctx?.theme) applyDocumentTheme(ctx.theme);
+  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+};
+
+async function boot() {
+  await app.connect();
+  const ctx = app.getHostContext();
+  if (ctx?.theme) applyDocumentTheme(ctx.theme);
+  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+
+  if (!currentState) {
+    await pollState();
+  }
+
+  pollTimer = setInterval(pollState, 3500);
+  countdownTimer = setInterval(() => {
+    if (!currentState) return;
+    let dirty = false;
+    if (currentState.focus?.active && currentState.focus.remainingSeconds > 0) {
+      currentState.focus.remainingSeconds -= 1;
+      const el = document.getElementById('timer-digits');
+      if (el) el.textContent = fmtMMSS(currentState.focus.remainingSeconds);
+    }
+    if (currentState.unlockFlow?.active && currentState.unlockFlow.remainingSeconds > 0) {
+      currentState.unlockFlow.remainingSeconds -= 1;
+      dirty = true;
+    }
+    if (dirty) render();
+  }, 1000);
+}
+
+boot().catch((err) => {
+  const root = document.getElementById('app');
+  if (root) root.innerHTML = `<div class="loading">初始化失败：${escapeHtml(err?.message || err)}</div>`;
+});

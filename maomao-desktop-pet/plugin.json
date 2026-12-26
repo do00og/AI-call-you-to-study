@@ -1,0 +1,11 @@
+{
+  "name": "maomao-desktop-pet",
+  "displayName": "猫猫桌面宠物 · Maomao Pet",
+  "version": "1.0.0",
+  "description": "Antigravity 直控哈基米桌面猫猫插件：复刻 Coopanion 透明置顶桌宠引擎与哈基米猫娘形象，零额外 API 费，支持对话同步冒气泡、做动作、走动，并与猫猫专注守护四端自动联动。",
+  "suggestedPrompts": [
+    "启动桌面猫猫并跟屏幕底边的猫猫打个招呼",
+    "让桌面上的猫猫跑过来开心转个圈并给我加油",
+    "把桌面猫猫换成 Gemini 蓝紫配色"
+  ]
+}
