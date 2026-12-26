@@ -447,9 +447,9 @@ function watchAndArchiveAgyConversation(conversationId) {
       });
       return;
     }
-    setTimeout(poll, 1500);
+    setTimeout(poll, 800);
   };
-  setTimeout(poll, 2000);
+  setTimeout(poll, 1000);
 }
 
 async function askAntigravity({ userText = '', kind = 'chat', reviewId = '', title = '', url = '' } = {}) {
@@ -519,7 +519,7 @@ async function askAntigravity({ userText = '', kind = 'chat', reviewId = '', tit
 
   const created = await callAgyService('CreateConversation', {
     title: kind === 'review' ? `桌宠审站：${title || reviewId || '待审页面'}` : `桌宠对话：${cleanText.slice(0, 18)}`,
-    model: 'flash',
+    model: 'flash_lite',
     tags: ['desktop-pet'],
     prompt: [{ text: promptText }],
   });
