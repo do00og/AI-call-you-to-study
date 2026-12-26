@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "大肥鱼专注守护 · DeepSeek Harness",
+  "version": "1.0.0",
+  "description": "大肥鱼（DeepSeek Chan）桌宠与专注守护联动扩展：B站净化、灰区送审大肥鱼批条子与 24h 脱敏护盾。",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "猫猫专注守护",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "permissions": [
+    "tabs",
+    "storage",
+    "alarms",
+    "notifications"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:17430/*",
+    "http://127.0.0.1:17435/*",
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.bilibili.com/*"],
+      "js": ["content-bilibili.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": ["*://*.bilibili.com/*", "http://127.0.0.1/*", "http://localhost/*"],
+      "js": ["content-guard.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
