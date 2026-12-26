@@ -18,14 +18,14 @@ const askPetBtn = document.getElementById('btn-ask-pet');
 const askStatusEl = document.getElementById('ask-status');
 
 if (mode === 'shield') {
-  iconEl.textContent = '🛡️🐱';
-  headingEl.textContent = '猫猫 24 小时护盾已经温柔挡下啦';
+  iconEl.textContent = '🛡️🐋';
+  headingEl.textContent = '大肥鱼 24 小时护盾已经温柔挡下啦';
   reasonEl.textContent = '先别自责，也别继续点下去了～深呼吸十秒，喝一口水，离开这个页面。本次拦截已完全脱敏，不会记录任何网址或画面。';
-  tipEl.textContent = '压力大的时候随时回 Antigravity 找猫猫聊聊天，你不是一个人在扛哦。';
+  tipEl.textContent = '压力大的时候随时双击桌面大肥鱼聊聊天，你不是一个人在扛哦。';
 } else if (mode === 'pending') {
-  iconEl.textContent = '⚖️🐱';
-  headingEl.textContent = '这个页面已送进猫猫待审队列';
-  reasonEl.textContent = reason || '猫猫不确定这个内容和当前状态的关系。你可以直接点击下方按钮呼叫桌面小猫猫当场审理，也可以切回 Antigravity 跟猫猫说明理由！';
+  iconEl.textContent = '⚖️🐋';
+  headingEl.textContent = '这个页面已送进大肥鱼待审队列';
+  reasonEl.textContent = reason || '大肥鱼不确定这个内容和当前状态的关系。你可以直接点击下方按钮呼叫桌面大肥鱼当场审理，也可以在 DeepSeek Harness 里说明理由！';
   metaEl.hidden = false;
   metaEl.textContent = `待审编号：${reviewId || '待同步'}\n页面标题：${title || '未命名页面'}`;
   askBox.hidden = false;
@@ -51,7 +51,7 @@ if (mode === 'shield') {
         });
         if (approved) {
           clearInterval(timer);
-          askStatusEl.textContent = '✨ 猫猫已批准放行！正在自动为你打开页面…';
+          askStatusEl.textContent = '✨ 大肥鱼已批准放行！正在自动为你打开页面…';
           setTimeout(() => { location.href = returnUrl; }, 600);
         }
       } catch {}
@@ -61,7 +61,7 @@ if (mode === 'shield') {
   const submitToDesktopPet = async () => {
     askPetBtn.disabled = true;
     askPetBtn.textContent = '呼叫中…';
-    askStatusEl.textContent = '正在呼叫桌面小猫猫连接 Antigravity 审理，请留意屏幕底边猫猫气泡～';
+    askStatusEl.textContent = '正在呼叫桌面大肥鱼通过 DeepSeek Harness 审理，请留意屏幕底边气泡～';
     try {
       const res = await fetch('http://127.0.0.1:17435/ctrl/ask-deepseek', {
         method: 'POST',
@@ -76,17 +76,17 @@ if (mode === 'shield') {
       });
       const data = await res.json();
       if (data && data.ok) {
-        askStatusEl.textContent = '🐾 已发给桌面猫猫啦！看屏幕底边气泡回复；批准后这里会自动帮你跳回原页面~';
+        askStatusEl.textContent = '🐋 已发给桌面大肥鱼啦！看屏幕底边气泡回复；批准后这里会自动帮你跳回原页面~';
         pollForApproval();
       } else {
-        askStatusEl.textContent = `桌面猫猫暂时没连上主脑（${data?.error || '离线'}），请切回 Antigravity 找猫猫审理哦～`;
+        askStatusEl.textContent = `桌面大肥鱼暂时没连上 DeepSeek（${data?.error || '未配置 Key'}），请在 config.json 填写 DeepSeek API Key 或在 DeepSeek Harness 中审理～`;
         askPetBtn.disabled = false;
-        askPetBtn.textContent = '🐾 呼叫桌面猫猫审理';
+        askPetBtn.textContent = '🐋 呼叫大肥鱼审理';
       }
     } catch {
-      askStatusEl.textContent = '未检测到桌面猫猫运行（127.0.0.1:17425），请先启动桌面猫猫或切回 Antigravity 审理～';
+      askStatusEl.textContent = '未检测到桌面大肥鱼运行（127.0.0.1:17435），请先双击「启动大肥鱼.bat」～';
       askPetBtn.disabled = false;
-      askPetBtn.textContent = '🐾 呼叫桌面猫猫审理';
+      askPetBtn.textContent = '🐋 呼叫大肥鱼审理';
     }
   };
 
@@ -101,7 +101,7 @@ if (mode === 'shield') {
       location.href = returnUrl;
     });
   }
-  tipEl.textContent = '如果其实只是顺手想摸鱼，点紫色按钮关掉就好，猫猫会为你骄傲的！';
+  tipEl.textContent = '如果其实只是顺手想摸鱼，点蓝色按钮关掉就好，大肥鱼会为你骄傲的！';
 } else {
   iconEl.textContent = '🐾😾';
   headingEl.textContent = '抓到你啦！现在还在专注时间哦';
