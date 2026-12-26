@@ -411,7 +411,7 @@ async function applyAgyReplyToPet(rawReply) {
     } catch {}
   }
   const cleanBubble = text
-    .replace(/[（(][^）)]{1,28}[）)]/g, '')
+    .replace(/[（(][^）)]*[\u4e00-\u9fff]{2,}[^）)]*[）)]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 140);
