@@ -410,7 +410,11 @@ async function applyAgyReplyToPet(rawReply) {
       if (act.cue) petAct([act.cue]);
     } catch {}
   }
-  const cleanBubble = text.replace(/\s+/g, ' ').slice(0, 140);
+  const cleanBubble = text
+    .replace(/[（(][^）)]{1,28}[）)]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
   if (cleanBubble) {
     pushChatMemory('maomao', cleanBubble);
     petSay(cleanBubble, 'happy');
@@ -491,7 +495,7 @@ async function askAntigravity({ userText = '', kind = 'chat', reviewId = '', tit
     pushChatMemory('user', `[申请放行网站] ${title || url}${cleanText ? `（理由：${cleanText}）` : ''}`);
     promptText = [
       '【桌面猫猫直通模式 · 严禁调用任何工具、严禁读写任何文件！】',
-      '用户从浏览器拦截页申请放行网站，你的纯文本回复会被桌宠直接显示在气泡里，请全程用简体中文、紫蓝猫娘活泼温柔口吻，控制在 1~2 句（50 字以内）。',
+      '用户从浏览器拦截页申请放行网站，你的纯文本回复会被桌宠直接显示在气泡里，请全程用简体中文、轻松自然口吻，控制在 1~2 句（50 字以内），只输出直接说的话，严禁带括号里的动作或神态描写。',
       guardSummary,
       pendingListText,
       reviewId ? `- 申请编号：${reviewId}` : '',
@@ -508,7 +512,7 @@ async function askAntigravity({ userText = '', kind = 'chat', reviewId = '', tit
     pushChatMemory('user', cleanText);
     promptText = [
       '【桌面猫猫直通模式 · 严禁调用任何工具、严禁读写任何文件！】',
-      '用户直接在桌面小猫猫的打字框里对你说话，你的纯文本回复会被桌宠直接显示在气泡里，请全程用简体中文、紫蓝猫娘活泼温柔口吻，简短自然（1~2 句话，60 字以内），不要 Markdown 符号。',
+      '用户直接在桌面小猫猫的打字框里对你说话，你的纯文本回复会被桌宠直接显示在气泡里，请全程用简体中文、轻松自然口吻，简短（1~2 句话，60 字以内），不要 Markdown 符号，只输出直接说的话，严禁带括号里的动作或神态描写。',
       guardSummary,
       pendingListText,
       memoryBlock,
