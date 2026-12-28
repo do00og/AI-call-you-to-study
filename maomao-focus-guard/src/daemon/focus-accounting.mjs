@@ -96,6 +96,7 @@ export function classifyPcActivity({
     foregroundGame,
     backgroundGame,
     detectedGame,
+    watchingBiliVideo,
     isAway,
     pcCategory
   };
@@ -110,16 +111,24 @@ export function classifyPcActivity({
 export function applyFocusAccounting(state, { dtSec, classification, now = Date.now() }) {
   if (!(dtSec > 0)) return 'none';
   const today = ensureTodayBucket(state, now);
+  const f = state.focus;
 
   if (state.focus.active) {
     if (classification.foregroundGame) {
+      f.distractedSec += dtSec;
+      today.sessionGameSeconds += dtSec;
       today.distractionSeconds += dtSec;
       return 'distraction';
     }
     if (classification.isAway) {
+      f.awaySec += dtSec;
+      today.awaySeconds += dtSec;
       return 'away';
     }
+    f.focusedSec += dtSec;
     today.focusSeconds += dtSec;
+    const hour = new Date(now).getHours();
+    today.hourlyFocus[hour] = (today.hourlyFocus[hour] || 0) + dtSec;
     return 'focus';
   }
 

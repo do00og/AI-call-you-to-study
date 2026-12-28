@@ -37,28 +37,16 @@ export class ElectronHostManager {
 
     const child = spawn(electronBin, [this.hostMainPath, `--pet-url=${petUrl}`, `--parent-pid=${process.pid}`], {
       env,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: false
     });
     this.child = child;
     this.state = { phase: 'running', pid: child.pid, error: null };
 
-    child.stdout?.on('data', (d) => {
-      for (const line of d.toString().split(/\r?\n/)) {
-        if (line.startsWith('[snap-res] ')) {
-          try {
-            const payload = JSON.parse(line.slice('[snap-res] '.length));
-            const cb = this.pendingSnapshots.get(payload.id);
-            if (cb) {
-              this.pendingSnapshots.delete(payload.id);
-              cb(payload);
-            }
-          } catch {}
-        } else if (line.trim()) {
-          console.log('[electron]', line);
-        }
-      }
+    child.on('message', payload => {
+      if (payload?.type === 'snapshot') this.pendingSnapshots.get(payload.id)?.(payload);
     });
+    child.stdout?.on('data', d => console.log('[electron]', d.toString()));
     child.stderr?.on('data', (d) => {
       for (const line of d.toString().split(/\r?\n/)) {
         if (line.trim()) console.error('[electron:err]', line);
@@ -88,22 +76,17 @@ export class ElectronHostManager {
     return { stopped: false, alreadyStopped: true };
   }
 
-  async requestScreenSnapshot(outPath) {
-    if (!this.child || this.child.exitCode !== null) {
-      return { ok: false, error: 'electron_not_running' };
-    }
-    const snapPort = Number(process.env.MAOMAO_SNAP_PORT || 17426);
-    try {
-      const res = await fetch(`http://127.0.0.1:${snapPort}/snap`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ outPath }),
-        signal: AbortSignal.timeout(4000)
-      });
-      if (!res.ok) return { ok: false, error: `http_${res.status}` };
-      return await res.json();
-    } catch (err) {
-      return { ok: false, error: err?.message || 'snap_bridge_error' };
-    }
+  async requestScreenSnapshot({ id, hwnd, title }) {
+    if (!this.child?.connected) return { ok: false, error: 'electron_not_running' };
+    return new Promise(resolve => {
+      const finish = result => {
+        clearTimeout(timer);
+        this.pendingSnapshots.delete(id);
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish({ ok: false }), 3400);
+      this.pendingSnapshots.set(id, finish);
+      this.child.send({ type: 'snapshot', id, hwnd, title }, err => { if (err) finish({ ok: false }); });
+    });
   }
 }

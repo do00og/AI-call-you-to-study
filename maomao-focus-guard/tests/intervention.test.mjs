@@ -20,12 +20,13 @@ test('游戏进程干预先执行后记账：关闭失败时绝不谎报 game_bl
     store.mutate((s) => {
       s.focus.active = true;
       s.focus.subject = '微机原理';
+      s.focus.gameWarned = 'yuanshen.exe';
       s.focus.strikeLevel = 1; // 下一次命中将触发强杀
     });
 
     const plan = planFocusInterventions(store.getState(), {
       now,
-      classification: { detectedGame: 'yuanshen.exe' },
+      classification: { foregroundGame: 'yuanshen.exe' },
       idleSec: 0,
       phone: { connected: false, screenOn: false, shouldIntervene: false },
       phoneFriendly: '',

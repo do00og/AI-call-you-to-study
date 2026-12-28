@@ -51,6 +51,11 @@ export function createDefaultState() {
       durationMinutes: 50,
       paperMode: false,
       phoneIsolated: false,
+      gameWarned: "",
+      backgroundNotified: "",
+      focusedSec: 0,
+      distractedSec: 0,
+      awaySec: 0,
       strikeLevel: 0, // 0=正常, 1=轻度提醒, 2=弹窗遮罩/关闭, 3=严格拦截
       distractionCountInSession: 0,
       lastReminderAt: 0,
@@ -92,6 +97,10 @@ export function createDefaultState() {
       lastIdleCheckAt: 0
     },
     rules: {
+      supervision: "normal",
+      snapshotsEnabled: false,
+      snapshotsPaused: false,
+      snapshotExcludedApps: [],
       gameProcesses: [...DEFAULT_GAME_PROCESSES],
       whitelistDomains: [],
       blacklistDomains: [],
@@ -319,6 +328,9 @@ export function ensureTodayBucket(state, now = Date.now()) {
   if (!Array.isArray(state.daily[key].snapshots)) {
     state.daily[key].snapshots = [];
   }
+  state.daily[key].awaySeconds ??= 0;
+  state.daily[key].sessionGameSeconds ??= 0;
+  state.daily[key].hourlyFocus ??= {};
   return state.daily[key];
 }
 
@@ -491,14 +503,32 @@ export function recordActivityFootprint(state, label, dtSec, now = Date.now()) {
   }
 }
 
-export function archiveCompletedSession(state, endedAt = Date.now()) {
+export function startSession(s, args, now = Date.now()) {
+  const duration = Math.min(240, Math.max(10, Number(args.duration_minutes) || 50));
+  const subject = String(args.subject || '自主学习').trim();
+  const paperMode = typeof args.paper_mode === 'boolean' ? args.paper_mode : s.focus.paperMode;
+  s.focus = {
+    ...createDefaultState().focus, active: true, subject, paperMode,
+    phoneIsolated: Boolean(args.phone_isolated),
+    goalNote: String(args.goal_note || '').trim().slice(0, 120),
+    durationMinutes: duration, startedAt: now, endsAt: now + duration * 60_000
+  };
+  s.live.adbWasConnectedInFocus = Boolean(s.live.adbConnected);
+  s.live.continuousFocusSeconds = 0;
+  s.unlockFlow.active = false;
+  recordRecentEvent(s, 'session_start', '开始专注「' + subject + '」' + duration + ' 分钟' + (paperMode ? '（纸笔模式）' : ''), now);
+  s.live.mood = computeMood(s);
+  return s;
+}
+
+export function archiveCompletedSession(state, endedAt = Date.now(), completed = true) {
   const today = ensureTodayBucket(state, endedAt);
   const acts = state.focus.sessionActivities || {};
   const topActivities = Object.entries(acts)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8)
     .map(([label, seconds]) => ({ label, seconds }));
-  const totalSec = Object.values(acts).reduce((acc, v) => acc + (Number(v) || 0), 0);
+  const f = state.focus;
   today.sessionHistory.push({
     subject: state.focus.subject || '自主学习',
     goalNote: state.focus.goalNote || '',
@@ -506,7 +536,11 @@ export function archiveCompletedSession(state, endedAt = Date.now()) {
     endedAt,
     startedTime: state.focus.startedAt ? new Date(state.focus.startedAt).toTimeString().slice(0, 5) : '',
     endedTime: new Date(endedAt).toTimeString().slice(0, 5),
-    focusSeconds: totalSec || Math.round(((endedAt - (state.focus.startedAt || endedAt)) / 1000)),
+    completed,
+    plannedSeconds: f.durationMinutes * 60,
+    focusSeconds: f.focusedSec,
+    distractionSeconds: f.distractedSec,
+    awaySeconds: f.awaySec,
     topActivities,
     timeline: Array.isArray(state.focus.sessionTimeline) ? state.focus.sessionTimeline.slice(-25) : []
   });

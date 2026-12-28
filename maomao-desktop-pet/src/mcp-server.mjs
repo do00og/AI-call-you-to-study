@@ -148,7 +148,7 @@ const TOOLS = [
 ];
 
 const server = new Server(
-  { name: 'maomao-desktop-pet', version: '1.0.0' },
+  { name: 'maomao-desktop-pet', version: '1.2.0' },
   { capabilities: { tools: {} } }
 );
 

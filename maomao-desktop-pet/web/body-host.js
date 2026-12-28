@@ -160,6 +160,7 @@ export function touchGate() {
  * one the pack does not have (an update of the pack took it away). The pack's own code only ever gets these.
  */
 export function knownScheme(pack, scheme) {
+  if (pack?.id === 'kitten' && scheme === 'starlight') return scheme;
   if (pack.presets.some((p) => p.id === scheme)) return scheme;
   const parts = String(scheme ?? '').split('-');
   return pack.axes.map((a, i) => (a.options.some((o) => o.id === parts[i]) ? parts[i] : a.options[0].id)).join('-');

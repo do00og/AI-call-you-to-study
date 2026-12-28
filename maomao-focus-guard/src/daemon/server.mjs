@@ -15,6 +15,7 @@ import {
 import { createPlatformAdapter } from './platform/index.mjs';
 import { AdbPhoneMonitor } from './adb.mjs';
 import {
+  SENSITIVE_SNAPSHOT_REGEX,
   applyFocusAccounting,
   classifyPcActivity,
   computeElapsedSeconds,
@@ -47,7 +48,7 @@ export class FocusGuardDaemon {
   async start() {
     this.store.load();
     this.server = http.createServer((req, res) =>
-      handleDaemonHttpRequest({ req, res, store: this.store, port: this.port })
+      handleDaemonHttpRequest({ req, res, snapshots: this.snapshots, store: this.store, port: this.port })
     );
 
     await new Promise((resolve, reject) => {
@@ -116,6 +117,7 @@ export class FocusGuardDaemon {
         })
       ]);
 
+      const previousTick = this.lastTickWallAt;
       const dtSec = computeElapsedSeconds(this.lastTickWallAt, now, Math.round(this.tickMs / 1000) || 4);
       this.lastTickWallAt = now;
 
@@ -125,39 +127,22 @@ export class FocusGuardDaemon {
       let urgentFlush = false;
 
       this.store.mutate((s) => {
-        const today = ensureTodayBucket(s, now);
+        ensureTodayBucket(s, now);
         s.daemon.lastTickAt = now;
 
         // 1. 清理过期放行条与超时待审（15 分钟）
         s.tempPasses = s.tempPasses.filter((p) => p.expiresAt > now);
         s.pendingReviews = s.pendingReviews.filter((r) => now - r.requestedAt < 15 * 60_000);
 
-        // 2. 检查专注倒计时自然完成
-        if (s.focus.active && s.focus.endsAt && now >= s.focus.endsAt) {
-          const finishedSubject = s.focus.subject || '本轮专注';
-          archiveCompletedSession(s, now);
-          s.focus.active = false;
-          s.focus.strikeLevel = 0;
-          s.focus.distractionCountInSession = 0;
-          s.live.adbWasConnectedInFocus = false;
-          s.unlockFlow.active = false;
-          today.completedSessions += 1;
-          recordRecentEvent(s, 'session_complete', `顺利完成「${finishedSubject}」专注！`, now);
-          urgentFlush = true;
-          immediateNotice = {
-            title: '猫猫夸夸时间 ✨',
-            message: `太棒啦！你顺利完成了「${finishedSubject}」专注，快站起来伸个懒腰喝口水吧～`,
-            level: 'info'
-          };
-        }
-
-        // 3. 更新电脑实时状态与精准分类
+        // 2. 更新电脑实时状态与精准分类
         const proc = (pc.processName || '').toLowerCase();
         const title = pc.title || '';
         const idleSec = Number(pc.idleSeconds) || 0;
         const currentMusic = String(pc.currentMusic || '').trim();
         const watchingBiliVideo =
-          s.live.browserDomain.includes('bilibili.com') && s.live.browserUrl.includes('/video/');
+          /^(msedge|chrome|firefox|brave|opera|arc|vivaldi)\.exe$/i.test(proc) &&
+          now - s.live.extensionLastHeartbeat < EXT_HEARTBEAT_TIMEOUT_MS &&
+          /(^|\.)bilibili\.com$/i.test(s.live.browserDomain) && s.live.browserUrl.includes('/video/');
 
         s.live.pcProcessName = proc;
         s.live.pcWindowTitle = title.slice(0, 140);
@@ -179,9 +164,10 @@ export class FocusGuardDaemon {
           paperMode: s.focus.paperMode,
           watchingBiliVideo
         });
+        classification.foregroundPid = pc.pid;
         s.live.pcCategory = classification.pcCategory;
 
-        // 4. 更新浏览器扩展心跳
+        // 3. 更新浏览器扩展心跳
         const extAlive =
           s.live.extensionLastHeartbeat > 0 && now - s.live.extensionLastHeartbeat < EXT_HEARTBEAT_TIMEOUT_MS;
         if (s.focus.active && s.live.extensionConnected && !extAlive) {
@@ -195,7 +181,7 @@ export class FocusGuardDaemon {
         }
         s.live.extensionConnected = extAlive;
 
-        // 5. 更新安卓 ADB 手机联动状态
+        // 4. 更新安卓 ADB 手机联动状态
         const prevAdbConnected = s.live.adbConnected;
         const phoneFriendly = friendlyPhoneLabel(phone.foregroundPackage, phone.foregroundLabel);
         s.live.adbConnected = phone.connected;
@@ -226,8 +212,16 @@ export class FocusGuardDaemon {
           };
         }
 
-        // 6. 基于真实经过时间累计专注/分心时长 & 记录足迹
-        applyFocusAccounting(s, { dtSec, classification, now });
+        // 5. 基于真实经过时间累计专注/分心时长 & 记录足迹
+        // 只统计与本轮有交集的采样区间，跨午夜时分别计入两天。
+        const f = s.focus;
+        const end = f.active ? Math.min(now, f.endsAt || now) : now;
+        const from = Math.max(previousTick || now - dtSec * 1000, now - 60_000, f.active ? f.startedAt || 0 : 0);
+        const seconds = Math.max(0, Math.round(end / 1000) - Math.round(from / 1000));
+        const midnight = new Date(end).setHours(0, 0, 0, 0);
+        const before = Math.min(seconds, Math.max(0, Math.round(midnight / 1000) - Math.round(from / 1000)));
+        if (before) applyFocusAccounting(s, { dtSec: before, classification, now: midnight - 1 });
+        applyFocusAccounting(s, { dtSec: seconds - before, classification, now: end });
 
         const { footprintLabel, snapshotSafe } = extractFootprintAndSafety({
           proc,
@@ -239,8 +233,21 @@ export class FocusGuardDaemon {
           customNsfwHashes: s.rules.customNsfwHashes
         });
         if (footprintLabel) {
-          recordActivityFootprint(s, footprintLabel, dtSec, now);
+          recordActivityFootprint(s, footprintLabel, seconds, end);
           recordDetailedTimeline(s, /snipaste/i.test(proc) ? 'snip' : 'pc', footprintLabel, dtSec, now);
+        }
+
+        // 6. 结算本轮最后一段后再归档
+        if (f.active && f.endsAt && now >= f.endsAt) {
+          archiveCompletedSession(s, end);
+          f.active = false;
+          f.strikeLevel = f.distractionCountInSession = 0;
+          s.live.adbWasConnectedInFocus = s.unlockFlow.active = false;
+          ensureTodayBucket(s, end).completedSessions += 1;
+          const summary = '「' + f.subject + '」本轮有效专注 ' + Math.round(f.focusedSec / 60) + ' 分钟。起来活动一下吧！';
+          recordRecentEvent(s, 'session_complete', summary, end);
+          immediateNotice = { title: '本轮专注结束', message: summary, level: 'info' };
+          urgentFlush = true;
         }
 
         const recentSwitches = this.snapshots.trackWindowSwitch(proc, footprintLabel, now);
@@ -263,7 +270,10 @@ export class FocusGuardDaemon {
 
         snapshotTask = this.snapshots.planCapture({
           now,
-          snapshotSafe,
+          rules: s.rules, proc, hwnd: pc.hwnd, title,
+          snapshotSafe: snapshotSafe && !SENSITIVE_SNAPSHOT_REGEX.test(title) &&
+            (!/^(chrome|msedge|firefox|brave|opera|arc|vivaldi)\.exe$/i.test(proc) ||
+              (extAlive && s.live.browserTitle && title.includes(s.live.browserTitle))),
           idleSec,
           footprintLabel,
           activityLabel: inferred.label,
@@ -275,10 +285,11 @@ export class FocusGuardDaemon {
         interventionPlan = planFocusInterventions(s, {
           now,
           classification,
+          watchingBiliVideo,
           idleSec,
           phone,
           phoneFriendly,
-          dtSec,
+          dtSec: seconds,
           lastGameWarningAt: this.lastGameWarningAt
         });
         this.lastGameWarningAt = interventionPlan.nextGameWarningAt;

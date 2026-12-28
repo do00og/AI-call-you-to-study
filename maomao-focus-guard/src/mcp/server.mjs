@@ -1,3 +1,4 @@
+import { studyReport } from '../shared/report.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,8 @@ import {
   ReadResourceRequestSchema
 } from '@modelcontextprotocol/sdk/types.js';
 import {
+  startSession,
+  archiveCompletedSession,
   COOLDOWN_SECONDS,
   DAEMON_URL,
   FocusStore,
@@ -78,6 +81,7 @@ function formatSnapshotFromState(state) {
 
   return {
     now,
+    report: studyReport(state, now),
     dataDir: DATA_DIR,
     daemonUrl: DAEMON_URL,
     extensionPath: path.join(PLUGIN_ROOT, 'extension'),
@@ -95,6 +99,10 @@ function formatSnapshotFromState(state) {
       mood: computeMood(state)
     },
     rules: {
+      supervision: state.rules.supervision || 'normal',
+      snapshotsEnabled: state.rules.snapshotsEnabled === true,
+      snapshotsPaused: state.rules.snapshotsPaused === true,
+      snapshotExcludedApps: state.rules.snapshotExcludedApps || [],
       gameProcesses: state.rules.gameProcesses,
       whitelistDomains: state.rules.whitelistDomains,
       blacklistDomains: state.rules.blacklistDomains,
@@ -183,6 +191,21 @@ const APP_AND_MODEL_META = { ui: { visibility: ['model', 'app'] } };
 const APP_ONLY_META = { ui: { visibility: ['app'] } };
 
 const TOOLS = [
+  {
+    name: 'get_study_report',
+    description: '读取今日及近 28 天学习摘要，供猫猫复盘并建议下一轮专注与休息时长。仅返回汇总指标。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    _meta: APP_AND_MODEL_META
+  },
+  {
+    name: 'app_preferences',
+    description: '从守护面板调整监督、截图或使用学习奖励。',
+    inputSchema: { type: 'object', properties: {
+      action: { type: 'string', enum: ['mode', 'capture', 'exclude', 'clear', 'reward'] },
+      value: { type: 'string', maxLength: 2000 }
+    }, required: ['action', 'value'], additionalProperties: false },
+    _meta: APP_ONLY_META
+  },
   {
     name: 'open_focus_guard',
     description: '打开「猫猫专注守护」侧栏实时监控工作台，显示专注倒计时、电脑与安卓手机状态、待审灰区请求与今日统计。',
@@ -306,7 +329,7 @@ const TOOLS = [
 ];
 
 const server = new Server(
-  { name: 'maomao-focus-guard', version: '1.1.0' },
+  { name: 'maomao-focus-guard', version: '1.2.0' },
   { capabilities: { tools: {}, resources: {} } }
 );
 
@@ -344,6 +367,39 @@ server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const { name, arguments: args = {} } = req.params;
+
+  if (name === 'get_study_report') {
+    const { report } = await readSnapshot();
+    return { content: [{ type: 'text', text: report.summary }], structuredContent: report };
+  }
+
+  if (name === 'app_preferences') {
+    let message, snap;
+    if (args.action === 'reward') {
+      snap = await readSnapshot();
+      const level = snap.report.level;
+      const outfit = args.value === 'outfit';
+      if ((outfit && level >= 3) || (args.value === 'cheer' && level >= 2)) {
+        try {
+          const result = await fetch('http://127.0.0.1:17425/ctrl/' + (outfit ? 'look' : 'say'), {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(outfit ? { figure: 'kitten', scheme: 'starlight' } :
+              { text: '一起伸个懒腰，下一轮我还陪你！', action: 'dance' }),
+            signal: AbortSignal.timeout(1800)
+          }).then(r => r.json());
+          if (result.ok && result.delivered !== false) message = outfit ? '已换上星光套装' : '猫猫来给你打气啦';
+        } catch {}
+        message ||= '请先启动桌面猫猫';
+      } else message = '这项奖励还没解锁';
+    } else {
+      const ready = await ensureDaemonRunning();
+      const res = ready && await fetchDaemonJson('/ctrl/preferences', { method: 'POST', body: args });
+      if (!res?.ok) return { isError: true, content: [{ type: 'text', text: '未能确认设置，请检查守护进程和当前状态。' }] };
+      snap = formatSnapshotFromState(res.state);
+      message = res.message;
+    }
+    return { content: [{ type: 'text', text: message }], structuredContent: { ...snap, message } };
+  }
 
   if (name === 'open_focus_guard') {
     const daemonReady = await ensureDaemonRunning();
@@ -419,23 +475,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     }
     if (!snap) {
       const now = Date.now();
-      fallbackStore.update((s) => {
-        s.focus.active = true;
-        s.focus.subject = subject;
-        s.focus.goalNote = String(args.goal_note || '').trim().slice(0, 120);
-        s.focus.durationMinutes = duration;
-        s.focus.startedAt = now;
-        s.focus.endsAt = now + duration * 60_000;
-        s.focus.paperMode = Boolean(args.paper_mode);
-        s.focus.phoneIsolated = Boolean(args.phone_isolated);
-        s.focus.strikeLevel = 0;
-        s.focus.distractionCountInSession = 0;
-        s.focus.sessionActivities = {};
-        s.focus.sessionTimeline = [];
-        s.live.adbWasConnectedInFocus = Boolean(s.live.adbConnected);
-        s.unlockFlow.active = false;
-        recordRecentEvent(s, 'session_start', `开始专注「${subject}」${duration} 分钟${s.focus.paperMode ? '（纸笔模式）' : ''}`);
-      });
+      fallbackStore.update((s) => startSession(s, args, now));
       snap = await readSnapshot();
     }
     return {
@@ -600,7 +640,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
             const p = s.unlockFlow.purpose;
             s.unlockFlow.active = false;
             s.unlockFlow.challenge = null;
-            if (p === 'early_exit') s.focus.active = false;
+            if (p === 'early_exit') {
+              if (s.focus.active) archiveCompletedSession(s, now, false);
+              s.focus.active = false;
+            }
             else s.rules.nsfw24hShieldEnabled = !s.rules.nsfw24hShieldEnabled;
             message = '校验通过。';
           }

@@ -24,7 +24,7 @@ export function enqueuePendingReview(state, item, now = Date.now()) {
  * 在 tick 阶段仅决策干预动作与 1 级温和提醒，
  * 需要外部执行（关闭进程 / ADB 退回桌面熄屏）的动作绝不提前记为“已成功”！
  */
-export function planFocusInterventions(state, { now, classification, idleSec, phone, phoneFriendly, dtSec, lastGameWarningAt }) {
+export function planFocusInterventions(state, { now, classification, watchingBiliVideo = false, idleSec, phone, phoneFriendly, dtSec, lastGameWarningAt }) {
   const plan = {
     desktopNotice: null,
     processToStop: null,
@@ -37,27 +37,47 @@ export function planFocusInterventions(state, { now, classification, idleSec, ph
   const today = ensureTodayBucket(state, now);
 
   // 1. 游戏进程分级干预
-  const detectedGame = classification.detectedGame;
-  if (detectedGame && now - lastGameWarningAt > 15_000) {
-    plan.nextGameWarningAt = now;
-    state.focus.distractionCountInSession += 1;
-    state.focus.strikeLevel = Math.min(3, state.focus.strikeLevel + 1);
-    if (state.focus.strikeLevel === 1) {
-      recordRecentEvent(state, 'game_warn', `检测到游戏进程 ${detectedGame}（1级温柔提醒）`, now);
-      plan.desktopNotice = {
-        title: '猫猫温柔提醒 🐱',
-        message: `抓到你打开了 ${detectedGame}！现在还在「${state.focus.subject}」专注时间哦，快关掉回到学习吧～`,
-        level: 'info'
-      };
-    } else {
-      // 不在这里提前写 game_blocked，等 stopProcess 实际返回结果后再记账！
-      plan.processToStop = detectedGame;
+  const mode = state.rules.supervision;
+  const { foregroundGame, backgroundGame } = classification;
+  const game = foregroundGame || (mode === 'strict' ? backgroundGame : '');
+  const f = state.focus;
+  if (!game) f.gameWarned = '';
+  if (!foregroundGame && backgroundGame && mode === 'normal' && f.backgroundNotified !== backgroundGame) {
+    f.backgroundNotified = backgroundGame;
+    plan.desktopNotice = { title: '后台应用提醒', message: backgroundGame + ' 在后台运行，不影响本轮专注计时。', level: 'info' };
+  }
+  if (game && (!f.gameWarned || game !== f.gameWarned || now - lastGameWarningAt > 15_000)) {
+    const repeated = f.gameWarned === game && (mode !== 'normal' || f.gamePid === classification.foregroundPid);
+    if (!repeated || mode !== 'companion') {
+      plan.nextGameWarningAt = now;
+      f.distractionCountInSession += 1;
+      f.strikeLevel = Math.min(3, f.strikeLevel + 1);
+      f.gameWarned = game;
+      f.gamePid = mode === 'normal' ? classification.foregroundPid : undefined;
+      if (!repeated) {
+        recordRecentEvent(state, 'game_warn', '检测到游戏进程 ' + game, now);
+        plan.desktopNotice = {
+          title: '猫猫温柔提醒 🐱',
+          message: game + (mode === 'companion' ? ' 正在运行，准备好就回来学习吧。' : ' 正在运行，持续 15 秒后会尝试关闭，请及时保存进度。'),
+          level: 'info'
+        };
+      } else {
+        plan.processToStop = game;
+        if (mode === 'normal') plan.foregroundPid = classification.foregroundPid;
+      }
     }
   }
 
   // 2. 安卓手机 ADB 严格白名单干预（同样先执行后记账）
   if (phone.connected && phone.screenOn && phone.shouldIntervene && state.rules.adbInterventionEnabled) {
     today.phoneDistractionSeconds += dtSec;
+    if (mode === 'companion') {
+      if (now - (f.lastPhoneNoticeAt || 0) > 90_000) {
+        f.lastPhoneNoticeAt = now;
+        plan.desktopNotice ??= { title: '手机使用提醒', message: '忙完手边的事就回来继续学习吧。', level: 'info' };
+      }
+      return plan;
+    }
     state.focus.distractionCountInSession += 1;
     state.focus.strikeLevel = Math.min(3, Math.max(2, state.focus.strikeLevel + 1));
     plan.adbIntervention = {
@@ -73,7 +93,6 @@ export function planFocusInterventions(state, { now, classification, idleSec, ph
 
   // 3. 未插线时的智能空闲点名（非纸笔模式、非全屏 B 站网课）
   const idleLimitSec = (state.rules.idleCheckMinutes || 5) * 60;
-  const watchingBiliVideo = state.live.browserDomain.includes('bilibili.com') && state.live.browserUrl.includes('/video/');
   if (
     !phone.connected &&
     !state.focus.paperMode &&
@@ -105,7 +124,13 @@ export async function executeAndRecordInterventions({ store, platform, adb, plan
     const proc = plan.processToStop;
     let stopped = false;
     try {
-      stopped = Boolean(await platform.stopProcess(proc));
+      if (plan.foregroundPid != null) {
+        const current = await platform.pollActivity();
+        if (!plan.foregroundPid || current.pid !== plan.foregroundPid ||
+            current.processName?.toLowerCase() !== proc || !store.getState().focus.active ||
+            store.getState().rules.supervision !== 'normal') return finalNotice;
+      }
+      stopped = Boolean(await platform.stopProcess(proc, plan.foregroundPid));
     } catch {
       stopped = false;
     }

@@ -92,6 +92,11 @@ export class GuardCompanion {
   handleTouch(kind) {
     const now = Date.now();
     const canSpeak = now - this.lastTouchSayAt > 8000;
+    if (kind === 'pet' && canSpeak && this.tracker.level >= 2 && Math.random() < 0.33) {
+      this.lastTouchSayAt = now;
+      this.session.say('摸摸头，送你一段打气舞！', 'dance');
+      return;
+    }
     if (kind === 'pet') {
       if (canSpeak) {
         this.lastTouchSayAt = now;
@@ -213,6 +218,9 @@ export class GuardCompanion {
 
       const t = this.tracker;
       t.connected = true;
+      const level = data.report?.level || 1;
+      const leveled = t.level && level > t.level;
+      t.level = level;
 
       const todayKey = new Date().toISOString().slice(0, 10);
       const d = new Date();
@@ -274,9 +282,14 @@ export class GuardCompanion {
         this.session.setStatus(null);
       }
 
-      if (completed > t.completedSessions) {
+      if (leveled && level <= 3) {
+        this.session.say(level === 2 ? '解锁打气舞啦！在守护台点一下就能叫我来跳舞～' :
+          '星光套装解锁啦，在守护台就能换装！', 'dance');
+      } else if (completed > t.completedSessions) {
         this.session.act(['excited', 'jump', 'dance']);
-        this.session.say('太棒啦！！顺利完成一轮专注，快伸个懒腰喝口水休息一下吧～', 'happy');
+        const last = today.sessionHistory?.at(-1);
+        const note = last?.focusSeconds != null ? '有效专注 ' + Math.round(last.focusSeconds / 60) + ' 分钟，' : '';
+        this.session.say('这一轮结束啦！' + note + '休息 ' + (data.report?.rest || 5) + ' 分钟吧～', 'happy');
       }
 
       if (shieldBlocked > t.shieldBlockedCount) {

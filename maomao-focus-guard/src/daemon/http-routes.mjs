@@ -1,4 +1,7 @@
+import { studyReport } from '../shared/report.mjs';
 import {
+  startSession,
+  archiveCompletedSession,
   COOLDOWN_SECONDS,
   computeMood,
   ensureTodayBucket,
@@ -201,7 +204,7 @@ export function evaluateFromExtension(store, payload) {
   );
 }
 
-export async function handleDaemonHttpRequest({ req, res, store, port }) {
+export async function handleDaemonHttpRequest({ req, res, store, port, snapshots }) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -222,7 +225,42 @@ export async function handleDaemonHttpRequest({ req, res, store, port }) {
     if (req.method === 'GET' && route === '/status') {
       const state = store.getState();
       ensureTodayBucket(state);
-      return sendJson(res, 200, { ok: true, state });
+      return sendJson(res, 200, { ok: true, state, report: studyReport(state) });
+    }
+
+    if (req.method === 'POST' && route === '/ctrl/claim-snapshot') {
+      if (req.headers.origin) return sendJson(res, 403, { ok: false });
+      const { id } = await readJsonBody(req);
+      const task = snapshots.claim(id);
+      return task ? sendJson(res, 200, { id, ...task }) : sendJson(res, 403, { ok: false });
+    }
+
+    if (req.method === 'POST' && route === '/ctrl/preferences') {
+      if (req.headers.origin) return sendJson(res, 403, { ok: false });
+      const { action, value } = await readJsonBody(req);
+      let message = '设置已保存';
+      if (action === 'clear' && value === 'confirm') {
+        const failures = snapshots.clear(store);
+        message = failures ? '有 ' + failures + ' 张快照未能清除，请检查文件权限。' : '已清空本地快照';
+      } else {
+        const patch = {};
+        if (action === 'mode' && ['normal', 'strict', 'companion'].includes(value)) {
+          patch.supervision = value;
+        } else if (action === 'capture' && ['on', 'off', 'pause'].includes(value)) {
+          patch.snapshotsEnabled = value !== 'off';
+          patch.snapshotsPaused = value === 'pause' && store.getState().rules.snapshotsEnabled;
+          if (value === 'pause' && !patch.snapshotsPaused) return sendJson(res, 400, { ok: false });
+        } else if (action === 'exclude' && typeof value === 'string' && value.length <= 2000) {
+          patch.snapshotExcludedApps = [...new Set(value.toLowerCase().split(/[,，;；\n]/).map(x => x.trim()).filter(Boolean))];
+        } else return sendJson(res, 400, { ok: false });
+        snapshots.invalidate();
+        store.mutate(s => {
+          Object.assign(s.rules, patch);
+          if (action === 'mode') s.focus.gameWarned = '';
+        }, { urgent: true });
+      }
+      await store.flush();
+      return sendJson(res, 200, { ok: true, message, state: store.getState() });
     }
 
     if (req.method === 'POST' && route === '/ext/heartbeat') {
@@ -232,7 +270,9 @@ export async function handleDaemonHttpRequest({ req, res, store, port }) {
         (s) => {
           s.live.extensionLastHeartbeat = now;
           s.live.extensionConnected = true;
-          if (body.url && !body.desensitized) {
+          if (body.desensitized || !body.url) {
+            s.live.browserTitle = s.live.browserDomain = s.live.browserUrl = '';
+          } else {
             s.live.browserUrl = String(body.url).slice(0, 300);
             s.live.browserTitle = String(body.title || '').slice(0, 140);
             s.live.browserDomain = extractDomainFromUrl(body.url);
@@ -291,28 +331,7 @@ export async function handleDaemonHttpRequest({ req, res, store, port }) {
       const subject = String(body.subject || '自主学习').trim();
       const duration = Math.min(240, Math.max(10, Number(body.duration_minutes) || 50));
       const now = Date.now();
-      const state = store.mutate(
-        (s) => {
-          s.focus.active = true;
-          s.focus.subject = subject;
-          s.focus.goalNote = String(body.goal_note || '').trim().slice(0, 120);
-          s.focus.durationMinutes = duration;
-          s.focus.startedAt = now;
-          s.focus.endsAt = now + duration * 60_000;
-          s.focus.paperMode = Boolean(body.paper_mode);
-          s.focus.phoneIsolated = Boolean(body.phone_isolated);
-          s.focus.strikeLevel = 0;
-          s.focus.distractionCountInSession = 0;
-          s.focus.sessionActivities = {};
-          s.focus.sessionTimeline = [];
-          s.live.adbWasConnectedInFocus = Boolean(s.live.adbConnected);
-          s.unlockFlow.active = false;
-          recordRecentEvent(s, 'session_start', `开始专注「${subject}」${duration} 分钟${s.focus.paperMode ? '（纸笔模式）' : ''}`, now);
-          s.live.mood = computeMood(s);
-          return s;
-        },
-        { urgent: true }
-      );
+      const state = store.mutate((s) => startSession(s, body, now), { urgent: true });
       return sendJson(res, 200, { ok: true, subject, duration, state });
     }
 
@@ -460,6 +479,7 @@ export async function handleDaemonHttpRequest({ req, res, store, port }) {
               s.unlockFlow.challenge = null;
               if (p === 'early_exit') {
                 const sub = s.focus.subject;
+                if (s.focus.active) archiveCompletedSession(s, now, false);
                 s.focus.active = false;
                 s.focus.strikeLevel = 0;
                 s.live.adbWasConnectedInFocus = false;

@@ -162,9 +162,16 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'POST' && p === '/ctrl/snapshot') {
     const body = await readJson(req);
-    const outPath = String(body.outPath || '').trim();
-    if (!outPath) return sendJson(res, 400, { ok: false, error: 'missing_outPath' });
-    return sendJson(res, 200, await electronHost.requestScreenSnapshot(outPath));
+    if (req.headers.origin || !body.id) return sendJson(res, 403, { ok: false });
+    try {
+      const approval = await fetch(FOCUS_GUARD_URL + '/ctrl/claim-snapshot', {
+        method: 'POST', body: JSON.stringify({ id: body.id }), signal: AbortSignal.timeout(800)
+      });
+      if (!approval.ok) return sendJson(res, 403, { ok: false });
+      return sendJson(res, 200, await electronHost.requestScreenSnapshot(await approval.json()));
+    } catch {
+      return sendJson(res, 503, { ok: false });
+    }
   }
   if (req.method === 'POST' && p === '/ctrl/ask-antigravity') {
     const body = await readJson(req);

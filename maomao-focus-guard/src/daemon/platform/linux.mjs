@@ -24,7 +24,11 @@ export class LinuxPlatformAdapter {
     };
   }
 
-  async stopProcess(processName) {
+  async stopProcess(processName, pid) {
+    if (pid) {
+      if (!Number.isSafeInteger(pid) || pid < 2) return false;
+      try { process.kill(pid, 'SIGTERM'); return true; } catch { return false; }
+    }
     const clean = String(processName || '').replace(/\.exe$/i, '').replace(/[^a-zA-Z0-9._-]/g, '');
     if (!clean) return false;
     return new Promise((resolve) => {

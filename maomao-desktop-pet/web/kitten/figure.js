@@ -129,6 +129,7 @@ export async function createKittenBody(_base, { model, scheme, kit, host, asset,
   // the original's are in tex/, another scheme's in schemes/<id>/tex/, as the built-in whale keeps hers
   const schemes = model.schemes ?? [{ id: 'original' }];
   const schemeOf = id => schemes.find(sc => sc.id === String(id ?? '').split('-')[0]) ?? schemes[0];
+  let starlight = false;
   let current = schemes[0], asked = 0, stale = false, covered = 0;
   const covers = [];
   async function setScheme(id) {
@@ -139,6 +140,7 @@ export async function createKittenBody(_base, { model, scheme, kit, host, asset,
     // a scheme asked for after this one has the say, whichever finishes loading first
     if (turn !== asked) return;
     for (const [k, href] of Object.entries(hrefs)) byId[k].href = href;
+    starlight = id === 'starlight';
     current = next;
     // the next frame builds the rig again from the new textures; the old one stays on screen until then
     stale = true;
@@ -164,7 +166,11 @@ export async function createKittenBody(_base, { model, scheme, kit, host, asset,
     const skirt = sprite(rig, 'skirt');
     const torso = sprite(rig, 'torso');
     const seat = sprite(rig, 'skirt-sit');
+    if (starlight) {
+      for (const part of [skirt, seat, torso, far]) part.style.filter = 'hue-rotate(128deg) saturate(1.35) brightness(1.12)';
+    }
     const near = sprite(rig, 'arm-near');
+    if (starlight) near.style.filter = far.style.filter;
     const head = node(rig, 'g');
     sprite(head, 'face');
     const face = drawFace(head, byId);

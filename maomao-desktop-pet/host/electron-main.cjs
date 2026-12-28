@@ -22,9 +22,7 @@
  * tables (web/i18n); the windows' titles are the pages' own.
  */
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, session, shell, systemPreferences, desktopCapturer } = require('electron');
-const fs = require('node:fs');
-const http = require('node:http');
-const { join, dirname } = require('node:path');
+const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createCursorSource } = require('./cursor.cjs');
 const { createInputShape } = require('./input-shape.cjs');
@@ -678,48 +676,19 @@ function runPetHost({ url, parentPid = 0, tray: withTray = true }) {
   }
 
   app.on('window-all-closed', () => { if (!tray) app.quit(); });
-  // Local-only lightweight snapshot endpoint using official Electron desktopCapturer (127.0.0.1:17426)
-  app.whenReady().then(() => {
-    const snapPort = Number(process.env.MAOMAO_SNAP_PORT || 17426);
-    const snapServer = http.createServer((req, res) => {
-      if (req.method !== 'POST' || req.url !== '/snap') {
-        res.writeHead(404).end();
-        return;
-      }
-      let raw = '';
-      req.on('data', (c) => { raw += c; if (raw.length > 16384) req.destroy(); });
-      req.on('end', async () => {
-        try {
-          const body = raw ? JSON.parse(raw) : {};
-          const outPath = String(body.outPath || '').trim();
-          if (!outPath) {
-            res.writeHead(400, { 'content-type': 'application/json' });
-            res.end(JSON.stringify({ ok: false, error: 'missing_outPath' }));
-            return;
-          }
-          const sources = await desktopCapturer.getSources({
-            types: ['screen'],
-            thumbnailSize: { width: 1280, height: 720 },
-          });
-          if (!sources || !sources.length) {
-            res.writeHead(200, { 'content-type': 'application/json' });
-            res.end(JSON.stringify({ ok: false, error: 'no_screen_source' }));
-            return;
-          }
-          const jpg = sources[0].thumbnail.toJPEG(68);
-          fs.mkdirSync(dirname(outPath), { recursive: true });
-          fs.writeFileSync(outPath, jpg);
-          res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ ok: true, path: outPath, bytes: jpg.length }));
-        } catch (err) {
-          res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: err?.message || 'capture_failed' }));
-        }
+  // Only the parent process can request a window thumbnail. Never fall back to a screen.
+  process.on('message', async message => {
+    if (message?.type !== 'snapshot' || !process.send) return;
+    const { id, hwnd, title } = message;
+    let jpeg;
+    try {
+      const windows = await desktopCapturer.getSources({
+        types: ['window'], thumbnailSize: { width: 1280, height: 720 }
       });
-    });
-    snapServer.on('error', () => {});
-    snapServer.listen(snapPort, '127.0.0.1');
-    app.once('will-quit', () => { try { snapServer.close(); } catch {} });
+      const source = windows.find(w => w.id.split(':')[1] === hwnd && w.name === title);
+      if (source && !source.thumbnail.isEmpty()) jpeg = source.thumbnail.toJPEG(68).toString('base64');
+    } catch {}
+    if (process.connected) process.send({ type: 'snapshot', id, ok: Boolean(jpeg), jpeg });
   });
   // with --parent-pid the window closes once that process is gone
   if (parentPid) {

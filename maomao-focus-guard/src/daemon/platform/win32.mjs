@@ -45,6 +45,7 @@ while ($true) {
       if ($hit) { $currentMusic = $hit.MainWindowTitle; break }
     }
     $obj = @{
+      hwnd = $hwnd.ToInt64().ToString()
       pid = [int]$pidOut
       processName = $procName.ToLower()
       title = $sb.ToString()
@@ -75,8 +76,10 @@ export class Win32PlatformAdapter {
       ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
       { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }
     );
-    this.rl = readline.createInterface({ input: this.worker.stdout });
+    const worker = this.worker;
+    this.rl = readline.createInterface({ input: worker.stdout });
     this.rl.on('line', (line) => {
+      if (worker !== this.worker) return;
       if (this.pendingResolve) {
         const resolve = this.pendingResolve;
         this.pendingResolve = null;
@@ -87,7 +90,8 @@ export class Win32PlatformAdapter {
         }
       }
     });
-    this.worker.on('exit', () => {
+    worker.on('exit', () => {
+      if (worker !== this.worker) return;
       this.worker = null;
       if (this.pendingResolve) {
         const resolve = this.pendingResolve;
@@ -106,15 +110,18 @@ export class Win32PlatformAdapter {
     }
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        if (this.pendingResolve === resolve) {
+        if (this.pendingResolve === finish) {
           this.pendingResolve = null;
+          this.worker?.kill();
+          this.worker = null;
           resolve(fallback);
         }
       }, timeoutMs);
-      this.pendingResolve = (data) => {
+      const finish = (data) => {
         clearTimeout(timer);
         resolve(data);
       };
+      this.pendingResolve = finish;
       try {
         this.worker.stdin.write(`${cmd}\n`);
       } catch {
@@ -135,15 +142,12 @@ export class Win32PlatformAdapter {
     });
   }
 
-  async captureSnapshot(outPath) {
-    // 委托本地运行的 Electron 桌宠官方 desktopCapturer API 拍一张 1280px 轻量 JPEG，不经过 PowerShell
-    const clean = String(outPath || '').trim();
-    if (!clean) return { ok: false, error: 'empty_path' };
+  async captureSnapshot(id) {
     try {
       const res = await fetch('http://127.0.0.1:17425/ctrl/snapshot', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ outPath: clean }),
+        body: JSON.stringify({ id }),
         signal: AbortSignal.timeout(4500)
       });
       if (!res.ok) return { ok: false, error: `http_${res.status}` };
@@ -153,11 +157,12 @@ export class Win32PlatformAdapter {
     }
   }
 
-  async stopProcess(processName) {
+  async stopProcess(processName, pid) {
     const clean = String(processName || '').replace(/[^a-zA-Z0-9._ -]/g, '');
     if (!clean) return false;
     return new Promise((resolve) => {
-      execFile('taskkill.exe', ['/IM', clean, '/T', '/F'], { windowsHide: true }, (err) => {
+      const target = pid ? ['/PID', String(pid), '/F'] : ['/IM', clean, '/T', '/F'];
+      execFile('taskkill.exe', target, { windowsHide: true }, (err) => {
         resolve(!err);
       });
     });
