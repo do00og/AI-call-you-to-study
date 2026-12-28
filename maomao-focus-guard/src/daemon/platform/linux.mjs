@@ -27,8 +27,11 @@ export class LinuxPlatformAdapter {
   async stopProcess(processName) {
     const clean = String(processName || '').replace(/\.exe$/i, '').replace(/[^a-zA-Z0-9._-]/g, '');
     if (!clean) return false;
-    await execText('pkill', ['-f', clean]);
-    return true;
+    return new Promise((resolve) => {
+      execFile('pkill', ['-f', clean], { timeout: 2000 }, (err) => {
+        resolve(!err);
+      });
+    });
   }
 
   async notifyDesktop(title, message) {

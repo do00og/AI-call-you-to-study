@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { DEFAULT_GAME_PROCESSES, DEFAULT_ANDROID_BLOCKED_APPS, hashDomain } from './rules.mjs';
@@ -6,6 +7,9 @@ import { DEFAULT_GAME_PROCESSES, DEFAULT_ANDROID_BLOCKED_APPS, hashDomain } from
 export const DAEMON_PORT = 17420;
 export const DAEMON_URL = `http://127.0.0.1:${DAEMON_PORT}`;
 export const COOLDOWN_SECONDS = 180; // 3 分钟高摩擦防反悔冷却期
+export const DEFAULT_FLUSH_INTERVAL_MS = 15_000;
+export const SNAPSHOT_MAX_AGE_MS = 24 * 3600_000;
+export const SNAPSHOT_MAX_TOTAL = 200;
 
 export function resolveDataDir(cliArgs = process.argv) {
   for (const arg of cliArgs) {
@@ -21,8 +25,8 @@ export function resolveDataDir(cliArgs = process.argv) {
   return path.join(base, 'maomao-focus-guard');
 }
 
-export function getTodayKey() {
-  const d = new Date();
+export function getTodayKey(now = Date.now()) {
+  const d = new Date(now);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -94,6 +98,9 @@ export function createDefaultState() {
       whitelistUploaders: [],
       customNsfwHashes: [], // SHA-256 哈希，不存明文
       androidBlockedApps: { ...DEFAULT_ANDROID_BLOCKED_APPS },
+      androidWhitelistApps: [],
+      adbStrictWhitelistMode: true,
+      adbLastWirelessTarget: '',
       bilibiliPurifyEnabled: true,
       nsfw24hShieldEnabled: true,
       unknownSite24hGateEnabled: true,
@@ -102,15 +109,30 @@ export function createDefaultState() {
     },
     pendingReviews: [], // 灰区待审队列，交由 Antigravity 主猫猫审理
     tempPasses: [],     // 主猫猫签发的限时放行条
-    daily: {}           // { 'YYYY-MM-DD': { focusSeconds, distractionSeconds, phoneDistractionSeconds, completedSessions, shieldBlockedCount, escapeEvents: [], distractionLog: [] } }
+    daily: {}           // { 'YYYY-MM-DD': { focusSeconds, distractionSeconds, phoneDistractionSeconds, completedSessions, shieldBlockedCount, escapeEvents: [], ... } }
   };
 }
 
+/**
+ * 单一写入者友好的状态存储：
+ * - 守护进程常驻模式下使用 load() / getState() / mutate(fn, { urgent }) / flush() / close()
+ * - 常规变更仅标记脏位并按 flushIntervalMs 异步节流落盘；关键事件 (urgent: true) 立即异步排队落盘
+ * - 同一时刻仅有一个异步原子写盘在执行，彻底消除同步写盘阻塞与并发覆盖
+ * - 保留同步 read() / write() / update() 供离线脚本或单测兜底
+ */
 export class FocusStore {
-  constructor(dataDir) {
+  constructor(dataDir, options = {}) {
     this.dataDir = dataDir || resolveDataDir();
     fs.mkdirSync(this.dataDir, { recursive: true });
     this.filePath = path.join(this.dataDir, 'state.json');
+    this.flushIntervalMs = Math.max(50, Number(options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS));
+    this.state = null;
+    this.dirty = false;
+    this.revision = 0;
+    this.flushedRevision = 0;
+    this.flushTimer = null;
+    this.flushPromise = null;
+    this.writeCount = 0;
   }
 
   read() {
@@ -132,9 +154,13 @@ export class FocusStore {
 
   write(state) {
     fs.mkdirSync(this.dataDir, { recursive: true });
-    const tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+    const tmp = `${this.filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 6)}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf-8');
     fs.renameSync(tmp, this.filePath);
+    this.state = state;
+    this.dirty = false;
+    this.flushedRevision = this.revision;
+    this.writeCount += 1;
     return state;
   }
 
@@ -146,19 +172,117 @@ export class FocusStore {
     return result !== undefined ? result : state;
   }
 
+  load() {
+    if (!this.state) {
+      this.state = this.read();
+      ensureTodayBucket(this.state);
+      this.dirty = false;
+      this.flushedRevision = this.revision;
+    }
+    return this.state;
+  }
+
+  getState() {
+    return this.state || this.load();
+  }
+
+  mutate(mutator, options = {}) {
+    const { urgent = false, markDirty = true } = options;
+    const state = this.getState();
+    ensureTodayBucket(state);
+    const result = mutator(state);
+    if (markDirty) {
+      this.revision += 1;
+      this.dirty = true;
+      if (urgent) {
+        this.scheduleFlush(true);
+      } else {
+        this.scheduleFlush(false);
+      }
+    }
+    return result !== undefined ? result : state;
+  }
+
+  scheduleFlush(immediate = false) {
+    if (!this.dirty) return;
+    if (immediate) {
+      if (this.flushTimer) {
+        clearTimeout(this.flushTimer);
+        this.flushTimer = null;
+      }
+      void this.flush();
+      return;
+    }
+    if (this.flushTimer) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      void this.flush();
+    }, this.flushIntervalMs);
+    if (typeof this.flushTimer.unref === 'function') {
+      this.flushTimer.unref();
+    }
+  }
+
+  async flush() {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    if (this.flushPromise) {
+      await this.flushPromise;
+      if (!this.dirty || this.flushedRevision === this.revision) {
+        return false;
+      }
+    }
+    if (!this.state || !this.dirty || this.flushedRevision === this.revision) {
+      return false;
+    }
+
+    const doFlush = async () => {
+      let wroteAny = false;
+      while (this.dirty && this.flushedRevision < this.revision) {
+        const targetRev = this.revision;
+        const payload = JSON.stringify(this.state, null, 2);
+        await fsp.mkdir(this.dataDir, { recursive: true });
+        const tmp = `${this.filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 6)}.tmp`;
+        await fsp.writeFile(tmp, payload, 'utf-8');
+        await fsp.rename(tmp, this.filePath);
+        this.flushedRevision = targetRev;
+        this.writeCount += 1;
+        wroteAny = true;
+        if (this.flushedRevision === this.revision) {
+          this.dirty = false;
+        }
+      }
+      return wroteAny;
+    };
+
+    this.flushPromise = doFlush().finally(() => {
+      this.flushPromise = null;
+    });
+    return this.flushPromise;
+  }
+
+  async close() {
+    await this.flush();
+  }
+
   addPersonalNsfwDomain(domain) {
     const hashed = hashDomain(domain);
-    return this.update((s) => {
-      if (!s.rules.customNsfwHashes.includes(hashed)) {
-        s.rules.customNsfwHashes.push(hashed);
-      }
-      return { added: true, totalCustomHashes: s.rules.customNsfwHashes.length };
-    });
+    return this.mutate(
+      (s) => {
+        if (!s.rules.customNsfwHashes.includes(hashed)) {
+          s.rules.customNsfwHashes.push(hashed);
+        }
+        return { added: true, totalCustomHashes: s.rules.customNsfwHashes.length };
+      },
+      { urgent: true }
+    );
   }
 }
 
-export function ensureTodayBucket(state) {
-  const key = getTodayKey();
+export function ensureTodayBucket(state, now = Date.now()) {
+  const key = getTodayKey(now);
   if (!state.daily[key]) {
     state.daily[key] = {
       date: key,
@@ -198,11 +322,10 @@ export function ensureTodayBucket(state) {
   return state.daily[key];
 }
 
-export function recordDetailedTimeline(state, kind, label, dtSec = 4) {
+export function recordDetailedTimeline(state, kind, label, dtSec = 4, now = Date.now()) {
   const clean = String(label || '').trim().slice(0, 90);
   if (!clean) return;
-  const today = ensureTodayBucket(state);
-  const now = Date.now();
+  const today = ensureTodayBucket(state, now);
   const last = today.detailedTimeline[today.detailedTimeline.length - 1];
   if (last && last.kind === kind && last.label === clean && now - (last.updatedAt || last.at) < 120_000) {
     last.seconds = (last.seconds || 0) + dtSec;
@@ -222,34 +345,92 @@ export function recordDetailedTimeline(state, kind, label, dtSec = 4) {
   }
 }
 
-export function recordPhoneAppFootprint(state, appLabel, dtSec = 4) {
+export function recordPhoneAppFootprint(state, appLabel, dtSec = 4, now = Date.now()) {
   const clean = String(appLabel || '').trim().slice(0, 60);
   if (!clean || !(dtSec > 0)) return;
-  const today = ensureTodayBucket(state);
+  const today = ensureTodayBucket(state, now);
   today.phoneSummary[clean] = (today.phoneSummary[clean] || 0) + dtSec;
-  recordDetailedTimeline(state, 'phone', `手机：${clean}`, dtSec);
+  recordDetailedTimeline(state, 'phone', `手机：${clean}`, dtSec, now);
 }
 
-export function recordMusicTrack(state, trackName) {
+export function recordMusicTrack(state, trackName, now = Date.now()) {
   const clean = String(trackName || '').trim().slice(0, 80);
   if (!clean) return false;
-  const today = ensureTodayBucket(state);
+  const today = ensureTodayBucket(state, now);
   const last = today.musicHistory[today.musicHistory.length - 1];
   if (last && last.track === clean) return false;
-  const now = Date.now();
   today.musicHistory.push({
     at: now,
     time: new Date(now).toTimeString().slice(0, 5),
     track: clean
   });
   if (today.musicHistory.length > 60) today.musicHistory.shift();
-  recordDetailedTimeline(state, 'music', `切歌：${clean}`, 0);
+  recordDetailedTimeline(state, 'music', `切歌：${clean}`, 0, now);
   return true;
 }
 
-export function recordSnapshotMeta(state, meta) {
-  const today = ensureTodayBucket(state);
-  const now = Date.now();
+/**
+ * 跨日期全局截图清理：
+ * 1. 删除所有超过 maxAgeMs（默认 24 小时）的截图记录与磁盘文件；
+ * 2. 跨所有日期桶合并统计剩余截图总数，严格限制在 maxTotal（默认 200）张以内，按时间戳从旧到新淘汰。
+ */
+export function pruneSnapshots(
+  state,
+  { now = Date.now(), maxAgeMs = SNAPSHOT_MAX_AGE_MS, maxTotal = SNAPSHOT_MAX_TOTAL, unlinkFile = defaultUnlinkFile } = {}
+) {
+  const cutoff = now - maxAgeMs;
+  let removedByAge = 0;
+  let removedByLimit = 0;
+
+  const allEntries = [];
+  for (const dayKey of Object.keys(state.daily || {})) {
+    const bucket = state.daily[dayKey];
+    if (!bucket || !Array.isArray(bucket.snapshots)) continue;
+    const kept = [];
+    for (const snap of bucket.snapshots) {
+      if (!snap || typeof snap.at !== 'number' || snap.at < cutoff) {
+        if (snap?.path) unlinkFile(snap.path);
+        removedByAge += 1;
+      } else {
+        kept.push(snap);
+        allEntries.push({ dayKey, snap });
+      }
+    }
+    bucket.snapshots = kept;
+  }
+
+  if (allEntries.length > maxTotal) {
+    allEntries.sort((a, b) => a.snap.at - b.snap.at);
+    const excess = allEntries.length - maxTotal;
+    const toRemove = new Set(allEntries.slice(0, excess).map((e) => e.snap));
+    for (const item of allEntries.slice(0, excess)) {
+      if (item.snap?.path) unlinkFile(item.snap.path);
+      removedByLimit += 1;
+    }
+    for (const dayKey of Object.keys(state.daily || {})) {
+      const bucket = state.daily[dayKey];
+      if (!bucket || !Array.isArray(bucket.snapshots)) continue;
+      bucket.snapshots = bucket.snapshots.filter((snap) => !toRemove.has(snap));
+    }
+  }
+
+  return {
+    removedByAge,
+    removedByLimit,
+    totalRemoved: removedByAge + removedByLimit,
+    remaining: Math.max(0, allEntries.length - removedByLimit)
+  };
+}
+
+function defaultUnlinkFile(filePath) {
+  try {
+    if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {}
+}
+
+export function recordSnapshotMeta(state, meta, options = {}) {
+  const now = options.now ?? Date.now();
+  const today = ensureTodayBucket(state, now);
   today.snapshots.push({
     at: now,
     time: new Date(now).toTimeString().slice(0, 8),
@@ -263,31 +444,18 @@ export function recordSnapshotMeta(state, meta) {
   state.live.lastSnapshotAt = now;
   state.live.lastSnapshotPath = meta.path;
 
-  // 滚动保留：删除超过 24 小时或超过 200 张的旧截图文件
-  const cutoff = now - 24 * 3600_000;
-  for (const dayKey of Object.keys(state.daily)) {
-    const bucket = state.daily[dayKey];
-    if (!Array.isArray(bucket.snapshots)) continue;
-    const kept = [];
-    for (const snap of bucket.snapshots) {
-      if (snap.at < cutoff) {
-        try { if (snap.path && fs.existsSync(snap.path)) fs.unlinkSync(snap.path); } catch {}
-      } else {
-        kept.push(snap);
-      }
-    }
-    bucket.snapshots = kept;
-  }
-  while (today.snapshots.length > 200) {
-    const old = today.snapshots.shift();
-    try { if (old?.path && fs.existsSync(old.path)) fs.unlinkSync(old.path); } catch {}
-  }
+  return pruneSnapshots(state, {
+    now,
+    maxAgeMs: options.maxAgeMs ?? SNAPSHOT_MAX_AGE_MS,
+    maxTotal: options.maxTotal ?? SNAPSHOT_MAX_TOTAL,
+    unlinkFile: options.unlinkFile ?? defaultUnlinkFile
+  });
 }
 
-export function recordActivityFootprint(state, label, dtSec) {
+export function recordActivityFootprint(state, label, dtSec, now = Date.now()) {
   const clean = String(label || '').trim().slice(0, 80);
   if (!clean || !(dtSec > 0)) return;
-  const today = ensureTodayBucket(state);
+  const today = ensureTodayBucket(state, now);
   today.activitySummary[clean] = (today.activitySummary[clean] || 0) + dtSec;
 
   // 控制今日词条上限，保留时长最长的 40 项
@@ -308,7 +476,6 @@ export function recordActivityFootprint(state, label, dtSec) {
     }
     state.focus.sessionActivities[clean] = (state.focus.sessionActivities[clean] || 0) + dtSec;
     const last = state.focus.sessionTimeline[state.focus.sessionTimeline.length - 1];
-    const now = Date.now();
     if (!last || last.label !== clean) {
       state.focus.sessionTimeline.push({
         time: new Date(now).toTimeString().slice(0, 5),
@@ -325,7 +492,7 @@ export function recordActivityFootprint(state, label, dtSec) {
 }
 
 export function archiveCompletedSession(state, endedAt = Date.now()) {
-  const today = ensureTodayBucket(state);
+  const today = ensureTodayBucket(state, endedAt);
   const acts = state.focus.sessionActivities || {};
   const topActivities = Object.entries(acts)
     .sort((a, b) => b[1] - a[1])
@@ -350,9 +517,8 @@ export function archiveCompletedSession(state, endedAt = Date.now()) {
   state.focus.sessionTimeline = [];
 }
 
-export function recordEscapeEvent(state, kind, summary) {
-  const today = ensureTodayBucket(state);
-  const now = Date.now();
+export function recordEscapeEvent(state, kind, summary, now = Date.now()) {
+  const today = ensureTodayBucket(state, now);
   // 同类型逃逸 90 秒内去重
   const last = today.escapeEvents[today.escapeEvents.length - 1];
   if (last && last.kind === kind && now - last.at < 90_000) {
@@ -369,9 +535,8 @@ export function recordEscapeEvent(state, kind, summary) {
   return true;
 }
 
-export function recordRecentEvent(state, type, summary) {
-  const today = ensureTodayBucket(state);
-  const now = Date.now();
+export function recordRecentEvent(state, type, summary, now = Date.now()) {
+  const today = ensureTodayBucket(state, now);
   today.recentEvents.push({
     at: now,
     time: new Date(now).toTimeString().slice(0, 8),

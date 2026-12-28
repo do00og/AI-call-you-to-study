@@ -78,7 +78,7 @@ export const DEFAULT_GAME_PROCESSES = [
   'naraka.exe', 'overwatch.exe', 'honkai3rd.exe'
 ];
 
-// 默认安卓娱乐/游戏 App 包名（供 ADB 监控判定）
+// 默认安卓娱乐/游戏 App 包名（供 ADB 监控判定；命中时除退回桌面熄屏外还会 force-stop）
 export const DEFAULT_ANDROID_BLOCKED_APPS = {
   'tv.danmaku.bili': 'B站(手机版)',
   'com.ss.android.ugc.aweme': '抖音',
@@ -87,6 +87,9 @@ export const DEFAULT_ANDROID_BLOCKED_APPS = {
   'com.xingin.xhs': '小红书',
   'com.sina.weibo': '微博',
   'com.zhihu.android': '知乎(手机版)',
+  'com.baidu.tieba': '百度贴吧',
+  'com.coolapk.market': '酷安',
+  'jp.pxv.android': 'Pixiv',
   'com.tencent.tmgp.sgame': '王者荣耀',
   'com.tencent.tmgp.pubgmhd': '和平精英',
   'com.miHoYo.Yuanshen': '原神',
@@ -99,6 +102,80 @@ export const DEFAULT_ANDROID_BLOCKED_APPS = {
   'com.twitter.android': 'X / Twitter',
   'org.telegram.messenger': 'Telegram'
 };
+
+// 严格白名单模式默认放行的安卓 App（基础系统工具 + 音乐 + 学习/查词）
+export const DEFAULT_ANDROID_WHITELIST_EXACT = [
+  // 基础系统工具（含 vivo/OriginOS 常见包名）
+  'com.android.systemui',
+  'com.android.settings',
+  'com.android.phone',
+  'com.android.dialer',
+  'com.android.incallui',
+  'com.android.contacts',
+  'com.android.mms',
+  'com.android.deskclock',
+  'com.android.calculator2',
+  'com.android.calendar',
+  'com.android.permissioncontroller',
+  'com.google.android.permissioncontroller',
+  'com.bbk.launcher2',
+  'com.vivo.launcher',
+  'com.vivo.upslide',
+  'com.vivo.smartmultiwindow',
+  'com.vivo.calculator',
+  'com.android.bbkcalculator',
+  'com.bbk.calendar',
+  'com.android.bbklog',
+  'com.vivo.daemonService',
+  'com.vivo.permissionmanager',
+  'com.iqoo.secure',
+  // 音乐软件
+  'com.netease.cloudmusic',
+  'com.tencent.qqmusic',
+  'com.kugou.android',
+  'com.kugou.android.lite',
+  'cn.kuwo.player',
+  'com.spotify.music',
+  'com.apple.android.music',
+  'com.luna.music',
+  'com.android.bbkmusic',
+  'com.vivo.music',
+  // 学习 / 查词 / PDF / 笔记 / 扫描工具
+  'com.eusoft.eudic',
+  'com.youdao.dict',
+  'com.youdao.translator',
+  'com.maimemo.android.momo',
+  'com.jiongji.andriod.card',
+  'com.ichi2.anki',
+  'cn.wps.moffice_eng',
+  'com.adobe.reader',
+  'com.intsig.camscanner',
+  'notion.id',
+  'md.obsidian',
+  'com.yinxiang',
+  'com.chaoxing.mobile',
+  'com.xuetangx.ykt',
+  'cc.forestapp',
+  'com.plan.kot32.tomatotodo',
+  'com.microsoft.office.officehubrow',
+  'com.microsoft.office.onenote',
+  'com.xodo.pdf.reader',
+  'com.netease.edu.ucmooc',
+  'com.vivo.notes',
+  'com.android.notes'
+];
+
+export const DEFAULT_ANDROID_WHITELIST_REGEX =
+  /(launcher|systemui|keyguard|incallui|dialer|telecom|telephony|contacts|deskclock|clock|alarm|calculator|calendar|settings|permissioncontroller|packageinstaller|inputmethod|ime\.|gboard|sogou\.inputmethod|baidu\.input|iflytek\.inputmethod|shanbay|eudic|youdao|anki|camscanner|wps\.moffice|bbkmusic|cloudmusic|qqmusic|spotify)/i;
+
+export function isAndroidWhitelisted(pkg = '', customWhitelist = []) {
+  const clean = String(pkg || '').trim();
+  if (!clean) return true;
+  if (DEFAULT_ANDROID_WHITELIST_EXACT.includes(clean)) return true;
+  if (Array.isArray(customWhitelist) && customWhitelist.includes(clean)) return true;
+  if (DEFAULT_ANDROID_WHITELIST_REGEX.test(clean)) return true;
+  return false;
+}
 
 // 默认精简高频 NSFW 域名库（仅做本地离线第一层防线，可扩展，不记录日志明文）
 export const DEFAULT_NSFW_DOMAINS = [

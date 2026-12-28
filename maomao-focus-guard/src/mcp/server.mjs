@@ -26,7 +26,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..', '..');
 const APP_URI = 'ui://focus-guard/app.html';
 const DATA_DIR = resolveDataDir();
-const store = new FocusStore(DATA_DIR);
+const fallbackStore = new FocusStore(DATA_DIR);
 
 async function ensureDaemonRunning() {
   try {
@@ -49,12 +49,26 @@ async function ensureDaemonRunning() {
   }
 }
 
-function buildSnapshot() {
-  const state = store.read();
+async function fetchDaemonJson(route, options = {}) {
+  try {
+    const res = await fetch(`${DAEMON_URL}${route}`, {
+      method: options.method || 'GET',
+      headers: options.body ? { 'content-type': 'application/json' } : undefined,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(options.timeoutMs || 2500)
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function formatSnapshotFromState(state) {
   const today = ensureTodayBucket(state);
   const now = Date.now();
-  state.tempPasses = (state.tempPasses || []).filter((p) => p.expiresAt > now);
-  state.pendingReviews = (state.pendingReviews || []).filter((r) => now - r.requestedAt < 15 * 60_000);
+  const tempPasses = (state.tempPasses || []).filter((p) => p.expiresAt > now);
+  const pendingReviews = (state.pendingReviews || []).filter((r) => now - r.requestedAt < 15 * 60_000);
   const remainingSec = state.focus.active && state.focus.endsAt
     ? Math.max(0, Math.ceil((state.focus.endsAt - now) / 1000))
     : 0;
@@ -91,10 +105,21 @@ function buildSnapshot() {
       idleCheckMinutes: state.rules.idleCheckMinutes,
       adbInterventionEnabled: state.rules.adbInterventionEnabled
     },
-    pendingReviews: state.pendingReviews,
-    tempPasses: state.tempPasses,
+    pendingReviews,
+    tempPasses,
     today
   };
+}
+
+/**
+ * 优先从单一写入者守护进程读取内存最新状态；仅守护离线时回退读盘
+ */
+async function readSnapshot() {
+  const remote = await fetchDaemonJson('/status');
+  if (remote?.ok && remote.state) {
+    return formatSnapshotFromState(remote.state);
+  }
+  return formatSnapshotFromState(fallbackStore.read());
 }
 
 function summarizeSnapshot(snap) {
@@ -281,7 +306,7 @@ const TOOLS = [
 ];
 
 const server = new Server(
-  { name: 'maomao-focus-guard', version: '1.0.0' },
+  { name: 'maomao-focus-guard', version: '1.1.0' },
   { capabilities: { tools: {}, resources: {} } }
 );
 
@@ -322,7 +347,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
   if (name === 'open_focus_guard') {
     const daemonReady = await ensureDaemonRunning();
-    const snap = buildSnapshot();
+    const snap = await readSnapshot();
     return {
       content: [
         {
@@ -336,7 +361,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
   if (name === 'get_companion_journal') {
     const daemonReady = await ensureDaemonRunning();
-    const snap = buildSnapshot();
+    const snap = await readSnapshot();
     const tlLimit = Math.min(100, Math.max(5, Number(args.timeline_limit) || 30));
     const snapLimit = Math.min(30, Math.max(1, Number(args.snapshot_limit) || 8));
     const timeline = (snap.today.detailedTimeline || []).slice(-tlLimit);
@@ -375,7 +400,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
   if (name === 'app_poll_state' || name === 'get_focus_status') {
     const daemonReady = await ensureDaemonRunning();
-    const snap = buildSnapshot();
+    const snap = await readSnapshot();
     return {
       content: [{ type: 'text', text: summarizeSnapshot(snap) }],
       structuredContent: { daemonReady, ...snap }
@@ -386,25 +411,33 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const daemonReady = await ensureDaemonRunning();
     const subject = String(args.subject || '自主学习').trim();
     const duration = Math.min(240, Math.max(10, Number(args.duration_minutes) || 50));
-    const now = Date.now();
-    store.update((s) => {
-      s.focus.active = true;
-      s.focus.subject = subject;
-      s.focus.goalNote = String(args.goal_note || '').trim().slice(0, 120);
-      s.focus.durationMinutes = duration;
-      s.focus.startedAt = now;
-      s.focus.endsAt = now + duration * 60_000;
-      s.focus.paperMode = Boolean(args.paper_mode);
-      s.focus.phoneIsolated = Boolean(args.phone_isolated);
-      s.focus.strikeLevel = 0;
-      s.focus.distractionCountInSession = 0;
-      s.focus.sessionActivities = {};
-      s.focus.sessionTimeline = [];
-      s.live.adbWasConnectedInFocus = Boolean(s.live.adbConnected);
-      s.unlockFlow.active = false;
-      recordRecentEvent(s, 'session_start', `开始专注「${subject}」${duration} 分钟${s.focus.paperMode ? '（纸笔模式）' : ''}`);
-    });
-    const snap = buildSnapshot();
+
+    let snap = null;
+    if (daemonReady) {
+      const res = await fetchDaemonJson('/ctrl/start-focus', { method: 'POST', body: args });
+      if (res?.ok && res.state) snap = formatSnapshotFromState(res.state);
+    }
+    if (!snap) {
+      const now = Date.now();
+      fallbackStore.update((s) => {
+        s.focus.active = true;
+        s.focus.subject = subject;
+        s.focus.goalNote = String(args.goal_note || '').trim().slice(0, 120);
+        s.focus.durationMinutes = duration;
+        s.focus.startedAt = now;
+        s.focus.endsAt = now + duration * 60_000;
+        s.focus.paperMode = Boolean(args.paper_mode);
+        s.focus.phoneIsolated = Boolean(args.phone_isolated);
+        s.focus.strikeLevel = 0;
+        s.focus.distractionCountInSession = 0;
+        s.focus.sessionActivities = {};
+        s.focus.sessionTimeline = [];
+        s.live.adbWasConnectedInFocus = Boolean(s.live.adbConnected);
+        s.unlockFlow.active = false;
+        recordRecentEvent(s, 'session_start', `开始专注「${subject}」${duration} 分钟${s.focus.paperMode ? '（纸笔模式）' : ''}`);
+      });
+      snap = await readSnapshot();
+    }
     return {
       content: [
         {
@@ -417,12 +450,20 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'toggle_paper_mode') {
+    const daemonReady = await ensureDaemonRunning();
     const enabled = Boolean(args.enabled);
-    store.update((s) => {
-      s.focus.paperMode = enabled;
-      recordRecentEvent(s, 'paper_mode', enabled ? '已开启纸笔模式（暂停电脑空闲点名）' : '已关闭纸笔模式');
-    });
-    const snap = buildSnapshot();
+    let snap = null;
+    if (daemonReady) {
+      const res = await fetchDaemonJson('/ctrl/toggle-paper-mode', { method: 'POST', body: { enabled } });
+      if (res?.ok && res.state) snap = formatSnapshotFromState(res.state);
+    }
+    if (!snap) {
+      fallbackStore.update((s) => {
+        s.focus.paperMode = enabled;
+        recordRecentEvent(s, 'paper_mode', enabled ? '已开启纸笔模式（暂停电脑空闲点名）' : '已关闭纸笔模式');
+      });
+      snap = await readSnapshot();
+    }
     return {
       content: [{ type: 'text', text: enabled ? '已开启纸笔模式，安心看纸质教材算题吧～' : '已关闭纸笔模式，恢复电脑空闲点名守护。' }],
       structuredContent: snap
@@ -430,7 +471,8 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'get_pending_reviews') {
-    const snap = buildSnapshot();
+    await ensureDaemonRunning();
+    const snap = await readSnapshot();
     if (snap.pendingReviews.length === 0) {
       return {
         content: [{ type: 'text', text: '当前没有待审的灰区视频或网页请求哦，表现超棒！' }],
@@ -450,45 +492,57 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'review_pending_request') {
-    const reviewId = String(args.review_id || '').trim();
-    const decision = args.decision === 'approve' ? 'approve' : 'reject';
-    const allowMin = Math.min(120, Math.max(5, Number(args.allow_minutes) || 25));
-    const addWhitelist = Boolean(args.add_to_whitelist);
-    const note = String(args.maomao_note || '').trim().slice(0, 140);
-
+    const daemonReady = await ensureDaemonRunning();
     let feedback = '';
-    store.update((s) => {
-      const idx = s.pendingReviews.findIndex((r) => r.id === reviewId);
-      if (idx === -1) {
-        feedback = `未找到待审请求 ${reviewId}（可能已过期或已处理）。`;
-        return;
+    let snap = null;
+    if (daemonReady) {
+      const res = await fetchDaemonJson('/ctrl/review', { method: 'POST', body: args });
+      if (res && res.state) {
+        feedback = res.message || '';
+        snap = formatSnapshotFromState(res.state);
       }
-      const [item] = s.pendingReviews.splice(idx, 1);
-      if (decision === 'approve') {
-        const expiresAt = Date.now() + allowMin * 60_000;
-        s.tempPasses.push({
-          targetKey: item.targetKey,
-          title: item.title,
-          expiresAt,
-          note: note || `猫猫批准放行 ${allowMin} 分钟`
-        });
-        if (addWhitelist) {
-          if (item.kind === 'bilibili' && item.uploader && !s.rules.whitelistUploaders.includes(item.uploader)) {
-            s.rules.whitelistUploaders.push(item.uploader);
-          } else if (item.kind === 'web' && item.zone && !s.rules.whitelistDomains.includes(item.zone)) {
-            s.rules.whitelistDomains.push(item.zone);
-          }
+    }
+    if (!snap) {
+      const reviewId = String(args.review_id || '').trim();
+      const decision = args.decision === 'approve' ? 'approve' : 'reject';
+      const allowMin = Math.min(120, Math.max(5, Number(args.allow_minutes) || 25));
+      const addWhitelist = Boolean(args.add_to_whitelist);
+      const note = String(args.maomao_note || '').trim().slice(0, 140);
+      fallbackStore.update((s) => {
+        const idx = s.pendingReviews.findIndex((r) => r.id === reviewId);
+        if (idx === -1) {
+          feedback = `未找到待审请求 ${reviewId}（可能已过期或已处理）。`;
+          return;
         }
-        recordRecentEvent(s, 'review_approved', `猫猫批准放行《${item.title.slice(0, 32)}》${allowMin} 分钟`);
-        feedback = `已批准《${item.title}》限时放行 ${allowMin} 分钟${addWhitelist ? '并加入学习白名单' : ''}！刷新浏览器页面即可直接观看。`;
-      } else {
-        s.focus.strikeLevel = Math.min(3, Math.max(1, s.focus.strikeLevel));
-        recordRecentEvent(s, 'review_rejected', `猫猫驳回灰区请求《${item.title.slice(0, 32)}》`);
-        feedback = `已驳回《${item.title}》的放行申请。${note || '乖，先把这轮复习做完再看哦～'}`;
-      }
-    });
+        const [item] = s.pendingReviews.splice(idx, 1);
+        if (decision === 'approve') {
+          s.tempPasses.push({
+            targetKey: item.targetKey,
+            title: item.title,
+            expiresAt: Date.now() + allowMin * 60_000,
+            note: note || `猫猫批准放行 ${allowMin} 分钟`
+          });
+          if (addWhitelist) {
+            if (item.kind === 'bilibili' && item.uploader && !s.rules.whitelistUploaders.includes(item.uploader)) {
+              s.rules.whitelistUploaders.push(item.uploader);
+            } else if (item.kind === 'web' && item.zone && !s.rules.whitelistDomains.includes(item.zone)) {
+              s.rules.whitelistDomains.push(item.zone);
+            } else if (item.kind === 'phone_app' && item.zone) {
+              if (!Array.isArray(s.rules.androidWhitelistApps)) s.rules.androidWhitelistApps = [];
+              if (!s.rules.androidWhitelistApps.includes(item.zone)) s.rules.androidWhitelistApps.push(item.zone);
+            }
+          }
+          recordRecentEvent(s, 'review_approved', `猫猫批准放行《${item.title.slice(0, 32)}》${allowMin} 分钟`);
+          feedback = `已批准《${item.title}》限时放行 ${allowMin} 分钟${addWhitelist ? '并加入学习白名单' : ''}！刷新浏览器页面即可直接观看。`;
+        } else {
+          s.focus.strikeLevel = Math.min(3, Math.max(1, s.focus.strikeLevel));
+          recordRecentEvent(s, 'review_rejected', `猫猫驳回灰区请求《${item.title.slice(0, 32)}》`);
+          feedback = `已驳回《${item.title}》的放行申请。${note || '乖，先把这轮复习做完再看哦～'}`;
+        }
+      });
+      snap = await readSnapshot();
+    }
 
-    const snap = buildSnapshot();
     return {
       content: [{ type: 'text', text: feedback }],
       structuredContent: { feedback, ...snap }
@@ -496,86 +550,64 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'request_early_exit') {
-    const action = String(args.action || 'begin');
-    const purpose = args.purpose === 'modify_shield' ? 'modify_shield' : 'early_exit';
-    const now = Date.now();
+    const daemonReady = await ensureDaemonRunning();
     let message = '';
-
-    store.update((s) => {
-      if (action === 'cancel') {
-        s.unlockFlow.active = false;
-        s.unlockFlow.challenge = null;
-        recordRecentEvent(s, 'unlock_cancelled', '顶住了冲动，取消提前退出，继续专注！');
-        message = '太棒啦！！顶住了这波冲动，继续加油完成本轮专注吧～';
-        return;
+    let snap = null;
+    if (daemonReady) {
+      const res = await fetchDaemonJson('/ctrl/early-exit', { method: 'POST', body: args });
+      if (res?.ok && res.state) {
+        message = res.message || '';
+        snap = formatSnapshotFromState(res.state);
       }
-
-      if (action === 'begin') {
-        const challenge = pickUnlockChallenge(s.focus.subject);
-        s.unlockFlow = {
-          active: true,
-          purpose,
-          startedAt: now,
-          readyAt: now + COOLDOWN_SECONDS * 1000,
-          challenge,
-          cooldownSeconds: COOLDOWN_SECONDS
-        };
-        recordRecentEvent(s, 'unlock_started', `发起 3 分钟高摩擦冷静冷却（${purpose === 'early_exit' ? '提前结束专注' : '修改护盾规则'}）`);
-        message = `已开启 ${COOLDOWN_SECONDS} 秒（3 分钟）冷静冷却期！冷却归零后，需答对 2 道复习小题或完整手打清醒承诺语才可解锁。如果现在回心转意了，随时点「取消」继续复习哦～`;
-        return;
-      }
-
-      if (action === 'verify') {
-        if (!s.unlockFlow.active || !s.unlockFlow.challenge) {
-          message = '请先发起 3 分钟冷静冷却流程（begin）。';
-          return;
-        }
-        const left = Math.ceil((s.unlockFlow.readyAt - now) / 1000);
-        if (left > 0) {
-          message = `冷静冷却还未结束，还剩 ${left} 秒哦！先深呼吸再等等～`;
-          return;
-        }
-
-        let passed = false;
-        if (args.mode === 'pledge') {
-          const expected = s.unlockFlow.challenge.pledge.replace(/\s+/g, '');
-          const actual = String(args.pledge_text || '').replace(/\s+/g, '');
-          passed = actual === expected;
-          if (!passed) {
-            message = `清醒承诺语未完全匹配，请一字不差地手打：${s.unlockFlow.challenge.pledge}`;
-            return;
-          }
-        } else {
-          const ids = s.unlockFlow.challenge.questions.map((q) => q.id);
-          const check = verifyChallengeAnswers(ids, Array.isArray(args.answers) ? args.answers : []);
-          passed = check.passed;
-          if (!passed) {
-            message = `答对了 ${check.correct}/${check.total} 题，需要 2 题全对才能解锁哦！提示：${check.details.map((d) => d.hint).join('；')}`;
-            return;
-          }
-        }
-
-        if (passed) {
-          const p = s.unlockFlow.purpose;
+    }
+    if (!snap) {
+      const action = String(args.action || 'begin');
+      const purpose = args.purpose === 'modify_shield' ? 'modify_shield' : 'early_exit';
+      const now = Date.now();
+      fallbackStore.update((s) => {
+        if (action === 'cancel') {
           s.unlockFlow.active = false;
           s.unlockFlow.challenge = null;
-          if (p === 'early_exit') {
-            const sub = s.focus.subject;
-            s.focus.active = false;
-            s.focus.strikeLevel = 0;
-            s.live.adbWasConnectedInFocus = false;
-            recordRecentEvent(s, 'early_exit_verified', `通过冷静期与校验，提前结束「${sub}」专注`);
-            message = `校验通过，已理性提前结束「${sub}」专注。记得适度休息，别滑进无意识刷手机哦～`;
-          } else {
-            s.rules.nsfw24hShieldEnabled = !s.rules.nsfw24hShieldEnabled;
-            recordRecentEvent(s, 'shield_toggled', `通过冷静期与校验，24h 护盾状态切换为 ${s.rules.nsfw24hShieldEnabled ? '开启' : '暂停'}`);
-            message = `校验通过，24 小时护盾已切换为：${s.rules.nsfw24hShieldEnabled ? '开启' : '暂时关闭'}。`;
+          recordRecentEvent(s, 'unlock_cancelled', '顶住了冲动，取消提前退出，继续专注！');
+          message = '太棒啦！！顶住了这波冲动，继续加油完成本轮专注吧～';
+          return;
+        }
+        if (action === 'begin') {
+          const challenge = pickUnlockChallenge(s.focus.subject);
+          s.unlockFlow = {
+            active: true,
+            purpose,
+            startedAt: now,
+            readyAt: now + COOLDOWN_SECONDS * 1000,
+            challenge,
+            cooldownSeconds: COOLDOWN_SECONDS
+          };
+          recordRecentEvent(s, 'unlock_started', `发起 3 分钟高摩擦冷静冷却（${purpose === 'early_exit' ? '提前结束专注' : '修改护盾规则'}）`);
+          message = `已开启 ${COOLDOWN_SECONDS} 秒（3 分钟）冷静冷却期！`;
+          return;
+        }
+        if (action === 'verify' && s.unlockFlow.active && s.unlockFlow.challenge) {
+          const left = Math.ceil((s.unlockFlow.readyAt - now) / 1000);
+          if (left > 0) {
+            message = `冷静冷却还未结束，还剩 ${left} 秒哦！`;
+            return;
+          }
+          const ids = s.unlockFlow.challenge.questions.map((q) => q.id);
+          const passed = args.mode === 'pledge'
+            ? String(args.pledge_text || '').replace(/\s+/g, '') === s.unlockFlow.challenge.pledge.replace(/\s+/g, '')
+            : verifyChallengeAnswers(ids, Array.isArray(args.answers) ? args.answers : []).passed;
+          if (passed) {
+            const p = s.unlockFlow.purpose;
+            s.unlockFlow.active = false;
+            s.unlockFlow.challenge = null;
+            if (p === 'early_exit') s.focus.active = false;
+            else s.rules.nsfw24hShieldEnabled = !s.rules.nsfw24hShieldEnabled;
+            message = '校验通过。';
           }
         }
-      }
-    });
-
-    const snap = buildSnapshot();
+      });
+      snap = await readSnapshot();
+    }
     return {
       content: [{ type: 'text', text: message }],
       structuredContent: { message, ...snap }
@@ -583,44 +615,46 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'manage_rules') {
-    const action = String(args.action || '');
-    const val = String(args.value || '').trim();
+    const daemonReady = await ensureDaemonRunning();
     let msg = '规则已更新。';
-
-    store.update((s) => {
-      if (action === 'add_whitelist_uploader' && val) {
-        if (!s.rules.whitelistUploaders.includes(val)) s.rules.whitelistUploaders.push(val);
-        msg = `已将 UP 主「${val}」加入学习白名单。`;
-      } else if (action === 'remove_whitelist_uploader' && val) {
-        s.rules.whitelistUploaders = s.rules.whitelistUploaders.filter((x) => x !== val);
-        msg = `已移出 UP 主「${val}」。`;
-      } else if (action === 'add_whitelist_domain' && val) {
-        const d = normalizeDomain(val);
-        if (d && !s.rules.whitelistDomains.includes(d)) s.rules.whitelistDomains.push(d);
-        msg = `已将学习站点「${d}」加入白名单。`;
-      } else if (action === 'add_blacklist_domain' && val) {
-        const d = normalizeDomain(val);
-        if (d && !s.rules.blacklistDomains.includes(d)) s.rules.blacklistDomains.push(d);
-        msg = `已将易走神站点「${d}」加入专注拦截名单。`;
-      } else if (action === 'add_game_process' && val) {
-        const p = val.toLowerCase().endsWith('.exe') ? val.toLowerCase() : `${val.toLowerCase()}.exe`;
-        if (!s.rules.gameProcesses.includes(p)) s.rules.gameProcesses.push(p);
-        msg = `已将游戏进程「${p}」加入专注监控名单。`;
-      } else if (action === 'add_personal_nsfw_domain' && val) {
-        const h = hashDomain(val);
-        if (!s.rules.customNsfwHashes.includes(h)) s.rules.customNsfwHashes.push(h);
-        msg = `已将该站点以 SHA-256 单向哈希方式加入 24 小时个人严禁护盾（本地不保存明文域名）。`;
-      } else if (action === 'set_bilibili_purify') {
-        s.rules.bilibiliPurifyEnabled = val !== 'false';
-        msg = `B 站源头净化模式已${s.rules.bilibiliPurifyEnabled ? '开启' : '关闭'}。`;
-      } else if (action === 'set_adb_intervention') {
-        s.rules.adbInterventionEnabled = val !== 'false';
-        msg = `安卓手机 ADB 自动分级干预已${s.rules.adbInterventionEnabled ? '开启' : '关闭'}。`;
+    let snap = null;
+    if (daemonReady) {
+      const res = await fetchDaemonJson('/ctrl/manage-rules', { method: 'POST', body: args });
+      if (res?.ok && res.state) {
+        msg = res.message || msg;
+        snap = formatSnapshotFromState(res.state);
       }
-      recordRecentEvent(s, 'rules_updated', msg);
-    });
+    }
+    if (!snap) {
+      const action = String(args.action || '');
+      const val = String(args.value || '').trim();
+      fallbackStore.update((s) => {
+        if (action === 'add_whitelist_uploader' && val && !s.rules.whitelistUploaders.includes(val)) {
+          s.rules.whitelistUploaders.push(val);
+        } else if (action === 'remove_whitelist_uploader' && val) {
+          s.rules.whitelistUploaders = s.rules.whitelistUploaders.filter((x) => x !== val);
+        } else if (action === 'add_whitelist_domain' && val) {
+          const d = normalizeDomain(val);
+          if (d && !s.rules.whitelistDomains.includes(d)) s.rules.whitelistDomains.push(d);
+        } else if (action === 'add_blacklist_domain' && val) {
+          const d = normalizeDomain(val);
+          if (d && !s.rules.blacklistDomains.includes(d)) s.rules.blacklistDomains.push(d);
+        } else if (action === 'add_game_process' && val) {
+          const p = val.toLowerCase().endsWith('.exe') ? val.toLowerCase() : `${val.toLowerCase()}.exe`;
+          if (!s.rules.gameProcesses.includes(p)) s.rules.gameProcesses.push(p);
+        } else if (action === 'add_personal_nsfw_domain' && val) {
+          const h = hashDomain(val);
+          if (!s.rules.customNsfwHashes.includes(h)) s.rules.customNsfwHashes.push(h);
+        } else if (action === 'set_bilibili_purify') {
+          s.rules.bilibiliPurifyEnabled = val !== 'false';
+        } else if (action === 'set_adb_intervention') {
+          s.rules.adbInterventionEnabled = val !== 'false';
+        }
+        recordRecentEvent(s, 'rules_updated', msg);
+      });
+      snap = await readSnapshot();
+    }
 
-    const snap = buildSnapshot();
     return {
       content: [{ type: 'text', text: msg }],
       structuredContent: { message: msg, ...snap }

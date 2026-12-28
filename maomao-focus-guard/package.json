@@ -1,13 +1,14 @@
 {
   "name": "maomao-focus-guard",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "private": true,
   "description": "Maomao Focus Guard - Antigravity plugin, local daemon, MCP App, and MV3 browser extension",
   "scripts": {
     "build:ui": "node src/ui/build-ui.mjs",
     "daemon": "node src/daemon/daemon-entry.mjs",
-    "mcp": "node src/mcp/server.mjs"
+    "mcp": "node src/mcp/server.mjs",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0",
