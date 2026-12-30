@@ -41,10 +41,10 @@ if (mode === 'shield') {
         return;
       }
       try {
-        const res = await fetch('http://127.0.0.1:17430/status');
+        const res = await fetch('http://127.0.0.1:17430/ext/passes', {headers:{Authorization:'Bearer ' + globalThis.whaleKey}});
         if (!res.ok) return;
         const data = await res.json();
-        const passes = data?.state?.tempPasses || [];
+        const passes = data?.passes || [];
         const approved = passes.some((p) => {
           const k = String(p.targetKey || '').toLowerCase();
           return k && (host.includes(k) || k.includes(host) || returnUrl.toLowerCase().includes(k));
@@ -63,9 +63,9 @@ if (mode === 'shield') {
     askPetBtn.textContent = '呼叫中…';
     askStatusEl.textContent = '正在呼叫桌面大肥鱼通过 DeepSeek Harness 审理，请留意屏幕底边气泡～';
     try {
-      const res = await fetch('http://127.0.0.1:17435/ctrl/ask-deepseek', {
+      const res = await fetch('http://127.0.0.1:17435/ext/review', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { Authorization: 'Bearer ' + globalThis.whaleKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kind: 'review',
           reviewId,

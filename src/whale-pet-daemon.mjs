@@ -6,6 +6,7 @@
  * - 安全截图：彻底移除旧版裸端口，改为禁 Origin 校验 + /ctrl/claim-snapshot 一次性认领 + 单窗口 IPC 截屏
  * - 零 API Key 也能完整运行桌宠 + 专注守护 + DSH Skill CLI；配置 DeepSeek API Key 后支持双击气泡直聊
  */
+import { chatBudget, localHeaders, permitted, publishKey } from '../focus-guard-src/shared/local-auth.mjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -29,6 +30,9 @@ export const PET_PORT = Number(process.env.WHALE_PET_PORT || config.petPort || 1
 const GUARD_PORT = Number(process.env.WHALE_GUARD_PORT || config.focusGuardPort || 17430);
 const GUARD_URL = `http://127.0.0.1:${GUARD_PORT}`;
 const WINDOW_KEY = crypto.randomUUID();
+let keys;
+const guardHeaders = () => localHeaders('guard', GUARD_PORT);
+const allowChat = chatBudget();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -85,7 +89,7 @@ function sendFile(res, filePath, csp = null, allowOpaqueCors = false) {
 
 const session = new PetSessionManager({ defaultScheme: config.defaultScheme || 'harness' });
 const electronHost = new ElectronHostManager({ hostMainPath: HOST_MAIN, petPort: PET_PORT, windowKey: WINDOW_KEY });
-const companion = new GuardCompanion({ session, focusGuardUrl: GUARD_URL });
+const companion = new GuardCompanion({ session, focusGuardUrl: GUARD_URL, headers: guardHeaders });
 const chatMemory = [];
 let deepseekBusy = false;
 
@@ -99,7 +103,7 @@ function pushChatMemory(role, text) {
 async function fetchGuard(route, method = 'GET', body = null) {
   const res = await fetch(`${GUARD_URL}${route}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: guardHeaders(),
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(4000)
   });
@@ -168,9 +172,12 @@ async function askDeepSeek(userText) {
     session.say('大肥鱼正在思考上一句话呢，稍等一秒钟哦～', 'thinking');
     return { ok: false, error: 'busy' };
   }
+  if (!allowChat()) {
+    session.say('请稍等一分钟再试。', 'thinking');
+    return { ok: false, error: 'rate_limited' };
+  }
   deepseekBusy = true;
   session.act(['thinking']);
-  pushChatMemory('user', clean);
 
   try {
     const t = companion.tracker;
@@ -188,6 +195,7 @@ async function askDeepSeek(userText) {
       liveContext,
       toolExecutors: buildToolExecutors()
     });
+    pushChatMemory('user', clean);
     if (result?.reply) {
       pushChatMemory('assistant', result.reply);
       session.say(result.reply, result.ok ? 'happy' : 'thinking');
@@ -198,17 +206,35 @@ async function askDeepSeek(userText) {
   }
 }
 
-const server = http.createServer(async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204).end();
-    return;
-  }
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch(() => {
+    if (!res.headersSent) sendJson(res, 503, { ok: false, error: 'service_unavailable' });
+    else res.destroy();
+  });
+});
 
-  const url = new URL(req.url || '/', `http://127.0.0.1:${PET_PORT}`);
-  const p = url.pathname;
+async function handleRequest(req, res) {
+  const p = new URL(req.url || '/', 'http://127.0.0.1:' + PET_PORT).pathname;
+  if (req.headers.host !== '127.0.0.1:' + PET_PORT) return res.writeHead(403).end();
+  if (p.startsWith('/ctrl/') || p.startsWith('/ext/')) {
+    if (!permitted(req, res, keys, PET_PORT, p === '/ext/review')) {
+      return sendJson(res, 403, { ok: false, error: 'not_authorized' });
+    }
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+  }
+  if (p.startsWith('/api/') && p !== '/api/figures' && p !== '/api/figures/status') {
+    if (req.headers.authorization !== 'Bearer ' + WINDOW_KEY ||
+        (req.headers.origin && req.headers.origin !== 'http://127.0.0.1:' + PET_PORT)) {
+      return sendJson(res, 403, { ok: false });
+    }
+  }
+  if (req.method === 'POST' && p === '/ext/review') {
+    const { reviewId, reason } = await readJson(req);
+    const pending = (await fetchGuard('/status')).state?.pendingReviews;
+    if (!pending?.some(item => item.id === reviewId)) return sendJson(res, 404, {ok:false,error:'review_expired'});
+    const result = await askDeepSeek('请审理待审请求 ' + reviewId + '。用户说明：' + String(reason || '').slice(0,300));
+    return sendJson(res, result.error === 'rate_limited' ? 429 : 200, result);
+  }
 
   if (req.method === 'GET' && p === '/ctrl/status') {
     return sendJson(res, 200, {
@@ -270,7 +296,7 @@ const server = http.createServer(async (req, res) => {
     if (req.headers.origin || !body.id) return sendJson(res, 403, { ok: false });
     try {
       const approval = await fetch(`${GUARD_URL}/ctrl/claim-snapshot`, {
-        method: 'POST',
+        method: 'POST', headers: guardHeaders(),
         body: JSON.stringify({ id: body.id }),
         signal: AbortSignal.timeout(800)
       });
@@ -283,7 +309,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && (p === '/ctrl/ask-deepseek' || p === '/ctrl/chat')) {
     const body = await readJson(req);
     const result = await askDeepSeek(body.text || body.message || '');
-    return sendJson(res, 200, result);
+    return sendJson(res, result.error === 'rate_limited' ? 429 : 200, result);
   }
 
   // --- Coopanion 桌宠前端兼容路由 ---
@@ -346,12 +372,17 @@ const server = http.createServer(async (req, res) => {
   }
 
   res.writeHead(404).end('not found');
-});
+}
 
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
   const u = new URL(req.url || '/', `http://127.0.0.1:${PET_PORT}`);
-  if (u.pathname !== '/socket') {
+  const role = u.searchParams.get('role');
+  const keyed = u.searchParams.get('key') === WINDOW_KEY;
+  const localPage = req.headers.origin === 'http://127.0.0.1:' + PET_PORT;
+  const accepted = role === 'overlay-source' ? keyed && !req.headers.origin :
+    localPage && (role === 'pet' ? keyed : ['watcher','dress','overlay'].includes(role));
+  if (req.headers.host !== '127.0.0.1:' + PET_PORT || u.pathname !== '/socket' || !accepted) {
     socket.destroy();
     return;
   }
@@ -365,7 +396,8 @@ wss.on('connection', (ws, req) => {
   const role = u.searchParams.get('role') || 'pet';
   const key = u.searchParams.get('key') || '';
 
-  if (role === 'watcher') {
+  if (role === 'overlay-source') return;
+  if (role !== 'pet') {
     session.watchers.add(ws);
     ws.send(JSON.stringify({ t: 'prefs', ...session.buildSnapshot() }));
     ws.on('close', () => session.watchers.delete(ws));
@@ -425,6 +457,7 @@ function startGuardSubprocessIfRequested() {
 
 server.listen(PET_PORT, '127.0.0.1', () => {
   console.log(`[whale-pet] daemon listening on http://127.0.0.1:${PET_PORT} (guard: ${GUARD_URL})`);
+  keys = publishKey('pet', PET_PORT);
   startGuardSubprocessIfRequested();
   if (process.argv.includes('--auto-window')) {
     try {

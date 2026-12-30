@@ -1,10 +1,11 @@
-﻿const DAEMON_URL = 'http://127.0.0.1:17430';
+﻿import './local-auth.js';
+const DAEMON_URL = 'http://127.0.0.1:17430';
 
 async function syncHeartbeat(extra = {}) {
   try {
     const res = await fetch(`${DAEMON_URL}/ext/heartbeat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + globalThis.whaleKey, 'Content-Type': 'application/json' },
       body: JSON.stringify(extra)
     });
     if (!res.ok) throw new Error('daemon_http_error');
@@ -44,7 +45,7 @@ async function evaluateAndAct(tabId, payload) {
   try {
     const res = await fetch(`${DAEMON_URL}/ext/evaluate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + globalThis.whaleKey, 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
     if (!res.ok) return { decision: 'allow' };

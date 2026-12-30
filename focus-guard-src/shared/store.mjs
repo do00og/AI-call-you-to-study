@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import { runtime } from './local-auth.mjs';
 import { DEFAULT_GAME_PROCESSES, DEFAULT_ANDROID_BLOCKED_APPS, hashDomain } from './rules.mjs';
 
-export const DAEMON_PORT = 17420;
+export const DAEMON_PORT = Number(process.env.WHALE_GUARD_PORT || 17430);
 export const DAEMON_URL = `http://127.0.0.1:${DAEMON_PORT}`;
 export const COOLDOWN_SECONDS = 180; // 3 分钟高摩擦防反悔冷却期
 export const DEFAULT_FLUSH_INTERVAL_MS = 15_000;
@@ -18,11 +18,7 @@ export function resolveDataDir(cliArgs = process.argv) {
       if (val && !val.includes('${PLUGIN_DATA}')) return val;
     }
   }
-  if (process.env.MAOMAO_GUARD_DATA_DIR) {
-    return process.env.MAOMAO_GUARD_DATA_DIR;
-  }
-  const base = process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share');
-  return path.join(base, 'maomao-focus-guard');
+  return runtime;
 }
 
 export function getTodayKey(now = Date.now()) {
@@ -393,6 +389,13 @@ export function pruneSnapshots(
   const cutoff = now - maxAgeMs;
   let removedByAge = 0;
   let removedByLimit = 0;
+  let failures = 0;
+  const remove = snap => {
+    if (!snap?.path || unlinkFile(snap.path) !== false) return true;
+    snap.deletePending = true;
+    failures++;
+    return false;
+  };
 
   const allEntries = [];
   for (const dayKey of Object.keys(state.daily || {})) {
@@ -400,9 +403,9 @@ export function pruneSnapshots(
     if (!bucket || !Array.isArray(bucket.snapshots)) continue;
     const kept = [];
     for (const snap of bucket.snapshots) {
-      if (!snap || typeof snap.at !== 'number' || snap.at < cutoff) {
-        if (snap?.path) unlinkFile(snap.path);
-        removedByAge += 1;
+      if (!snap || snap.deletePending || typeof snap.at !== 'number' || snap.at < cutoff) {
+        if (remove(snap)) removedByAge += 1;
+        else kept.push(snap);
       } else {
         kept.push(snap);
         allEntries.push({ dayKey, snap });
@@ -414,9 +417,10 @@ export function pruneSnapshots(
   if (allEntries.length > maxTotal) {
     allEntries.sort((a, b) => a.snap.at - b.snap.at);
     const excess = allEntries.length - maxTotal;
-    const toRemove = new Set(allEntries.slice(0, excess).map((e) => e.snap));
+    const toRemove = new Set();
     for (const item of allEntries.slice(0, excess)) {
-      if (item.snap?.path) unlinkFile(item.snap.path);
+      if (!remove(item.snap)) continue;
+      toRemove.add(item.snap);
       removedByLimit += 1;
     }
     for (const dayKey of Object.keys(state.daily || {})) {
@@ -430,15 +434,13 @@ export function pruneSnapshots(
     removedByAge,
     removedByLimit,
     totalRemoved: removedByAge + removedByLimit,
-    remaining: Math.max(0, allEntries.length - removedByLimit)
+    failures,
+    remaining: Object.values(state.daily).reduce((n, day) => n + (day?.snapshots?.length || 0), 0)
   };
 }
 
-function defaultUnlinkFile(filePath) {
-  try {
-    if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
-  } catch {}
-}
+// No filesystem operations without an explicit managed directory.
+function defaultUnlinkFile() { return false; }
 
 export function recordSnapshotMeta(state, meta, options = {}) {
   const now = options.now ?? Date.now();

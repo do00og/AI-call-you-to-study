@@ -91,7 +91,7 @@ async function fixture(t) {
   await daemon.start();
   t.after(async()=>{await daemon.stop();fs.rmSync(dir,{recursive:true,force:true});});
   const post = (route,body) => fetch('http://127.0.0.1:'+daemon.port+'/ctrl/'+route,{
-    method:'POST',body:JSON.stringify(body)
+    method:'POST',headers:{authorization:'Bearer '+daemon.keys.token},body:JSON.stringify(body)
   }).then(r=>r.json());
   return {daemon,platform,state:daemon.store.getState(),post};
 }

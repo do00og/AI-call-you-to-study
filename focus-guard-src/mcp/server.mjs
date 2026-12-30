@@ -1,3 +1,5 @@
+import { localHeaders, runtime } from '../shared/local-auth.mjs';
+import { loadWhaleConfig } from '../../src/whale-guard-entry.mjs';
 import { studyReport } from '../shared/report.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,12 +17,10 @@ import {
   startSession,
   archiveCompletedSession,
   COOLDOWN_SECONDS,
-  DAEMON_URL,
   FocusStore,
   computeMood,
   ensureTodayBucket,
-  recordRecentEvent,
-  resolveDataDir
+  recordRecentEvent
 } from '../shared/store.mjs';
 import { hashDomain, normalizeDomain } from '../shared/rules.mjs';
 import { pickUnlockChallenge, verifyChallengeAnswers } from '../shared/questions.mjs';
@@ -28,7 +28,11 @@ import { pickUnlockChallenge, verifyChallengeAnswers } from '../shared/questions
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..', '..');
 const APP_URI = 'ui://focus-guard/app.html';
-const DATA_DIR = resolveDataDir();
+const DATA_DIR = runtime;
+const cfg = loadWhaleConfig();
+const guardPort = Number(process.env.WHALE_GUARD_PORT || cfg.focusGuardPort || 17430);
+const petPort = Number(process.env.WHALE_PET_PORT || cfg.petPort || 17435);
+const DAEMON_URL = 'http://127.0.0.1:' + guardPort;
 const fallbackStore = new FocusStore(DATA_DIR);
 
 async function ensureDaemonRunning() {
@@ -37,7 +41,7 @@ async function ensureDaemonRunning() {
     if (res.ok) return true;
   } catch {}
   try {
-    const entry = path.join(PLUGIN_ROOT, 'src', 'daemon', 'daemon-entry.mjs');
+    const entry = path.join(PLUGIN_ROOT, 'src', 'whale-guard-entry.mjs');
     const child = spawn(process.execPath, [entry, `--data-dir=${DATA_DIR}`], {
       detached: true,
       windowsHide: true,
@@ -56,7 +60,7 @@ async function fetchDaemonJson(route, options = {}) {
   try {
     const res = await fetch(`${DAEMON_URL}${route}`, {
       method: options.method || 'GET',
-      headers: options.body ? { 'content-type': 'application/json' } : undefined,
+      headers: localHeaders('guard', guardPort),
       body: options.body ? JSON.stringify(options.body) : undefined,
       signal: AbortSignal.timeout(options.timeoutMs || 2500)
     });
@@ -201,7 +205,7 @@ const TOOLS = [
     name: 'app_preferences',
     description: '从守护面板调整监督、截图或使用学习奖励。',
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['mode', 'capture', 'exclude', 'clear', 'reward'] },
+      action: { type: 'string', enum: ['mode', 'capture', 'exclude', 'clear', 'retry', 'reward'] },
       value: { type: 'string', maxLength: 2000 }
     }, required: ['action', 'value'], additionalProperties: false },
     _meta: APP_ONLY_META
@@ -381,8 +385,8 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       const outfit = args.value === 'outfit';
       if ((outfit && level >= 3) || (args.value === 'cheer' && level >= 2)) {
         try {
-          const result = await fetch('http://127.0.0.1:17425/ctrl/' + (outfit ? 'look' : 'say'), {
-            method: 'POST', headers: { 'content-type': 'application/json' },
+          const result = await fetch('http://127.0.0.1:' + petPort + '/ctrl/' + (outfit ? 'look' : 'say'), {
+            method: 'POST', headers: localHeaders('pet', petPort),
             body: JSON.stringify(outfit ? { figure: 'kitten', scheme: 'starlight' } :
               { text: '一起伸个懒腰，下一轮我还陪你！', action: 'dance' }),
             signal: AbortSignal.timeout(1800)

@@ -1,3 +1,4 @@
+import { localHeaders } from '../../shared/local-auth.mjs';
 import { spawn, execFile } from 'node:child_process';
 import readline from 'node:readline';
 
@@ -144,9 +145,10 @@ export class Win32PlatformAdapter {
 
   async captureSnapshot(id) {
     try {
-      const res = await fetch('http://127.0.0.1:17425/ctrl/snapshot', {
+      const port = Number(process.env.WHALE_PET_PORT || 17435);
+      const res = await fetch('http://127.0.0.1:' + port + '/ctrl/snapshot', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: localHeaders('pet', port),
         body: JSON.stringify({ id }),
         signal: AbortSignal.timeout(4500)
       });

@@ -13,6 +13,32 @@ export function canCapture(rules, proc) {
     !rules.snapshotExcludedApps.some(name => name.replace(/\.exe$/i, '') === proc.toLowerCase().replace(/\.exe$/i, '')));
 }
 
+// All deletion paths share this policy. Drop untrusted references without touching their targets.
+export function removeManagedSnapshot(dataDir, filePath, io = fs) {
+  const invalid = () => {
+    console.warn('[snapshots] 已忽略异常路径，仅清理索引');
+    return true;
+  };
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath) || filePath.includes('\0')) return invalid();
+  const root = path.resolve(dataDir, 'snapshots');
+  const file = path.resolve(filePath);
+  const dir = path.dirname(file);
+  if (path.dirname(dir) !== root || !/^\d{4}-\d{2}-\d{2}$/.test(path.basename(dir)) ||
+      !/^snap_\d{6}_(switch|interval)\.jpg$/.test(path.basename(file))) return invalid();
+  try {
+    for (const entry of [root, dir, file]) {
+      const stat = io.lstatSync(entry);
+      if (stat.isSymbolicLink() || (entry === file ? !stat.isFile() : !stat.isDirectory())) return invalid();
+    }
+    io.unlinkSync(file);
+    return true;
+  } catch (err) {
+    if (err.code === 'ENOENT') return true;
+    console.warn('[snapshots] 文件删除失败，保留记录供重试', err.code);
+    return false;
+  }
+}
+
 export class SnapshotManager {
   generation = 0;
   pending = null;
@@ -29,30 +55,29 @@ export class SnapshotManager {
     return { hwnd: task.hwnd, title: task.title };
   }
 
-  clear(store) {
+  clear(store, retryOnly = false) {
     this.invalidate();
-    const root = path.resolve(this.dataDir, 'snapshots');
     let failures = 0;
     store.mutate(state => {
       for (const day of Object.values(state.daily)) {
         day.snapshots = (day.snapshots || []).filter(snap => {
-          try {
-            const file = path.resolve(snap.path);
-            const dir = path.dirname(file);
-            if (path.dirname(dir) !== root || !/^\d{4}-\d{2}-\d{2}$/.test(path.basename(dir)) ||
-                !/^snap_\d{6}_(switch|interval)\.jpg$/.test(path.basename(file))) throw Error();
-            if (fs.existsSync(file)) {
-              if (fs.lstatSync(root).isSymbolicLink() || fs.lstatSync(dir).isSymbolicLink()) throw Error();
-              fs.unlinkSync(file);
-            }
-            return false;
-          } catch { failures++; return true; }
+          if (retryOnly && !snap?.deletePending) return true;
+          if (this.remove(snap?.path)) return false;
+          snap.deletePending = true;
+          failures++;
+          return true;
         });
       }
-      state.live.lastSnapshotAt = 0;
-      state.live.lastSnapshotPath = '';
+      const latest = Object.values(state.daily).flatMap(day => day.snapshots || [])
+        .reduce((last, item) => item?.at > (last?.at || 0) ? item : last, null);
+      state.live.lastSnapshotAt = latest?.at || 0;
+      state.live.lastSnapshotPath = latest?.path || '';
     }, { urgent: true });
     return failures;
+  }
+
+  remove(file) {
+    return removeManagedSnapshot(this.dataDir, file);
   }
 
   constructor(dataDir) {
@@ -135,7 +160,7 @@ export class SnapshotManager {
               music: task.music,
               bytes: snapRes.bytes || 0
             },
-            { now }
+            { now, unlinkFile: file => this.remove(file) }
           );
         },
         { urgent: true }
@@ -151,8 +176,8 @@ export class SnapshotManager {
   maybePruneExpired(store, now = Date.now()) {
     if (now - this.lastPruneAt < SNAPSHOT_PRUNE_INTERVAL_MS) return null;
     this.lastPruneAt = now;
-    const result = pruneSnapshots(store.getState(), { now });
-    if (result.totalRemoved > 0) {
+    const result = pruneSnapshots(store.getState(), { now, unlinkFile: file => this.remove(file) });
+    if (result.totalRemoved > 0 || result.failures) {
       store.mutate(() => {}, { urgent: false, markDirty: true });
     }
     return result;

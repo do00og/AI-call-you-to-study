@@ -123,6 +123,7 @@ function studyCards({report: r, rules: prefs = {}, focus}) {
       ${prefs.snapshotsEnabled ? btn('capture','off','关闭') : ''}
       ${btn('clear','confirm',confirmClear ? '确认删除全部已记录快照' : '清空快照')}
       ${confirmClear ? btn('cancel-clear','','取消') : ''}
+      ${btn('retry','confirm','重试删除失败项')}
     </div>
     <label class="small">排除应用（用逗号分隔进程名）
       <input class="input" style="width:100%" maxlength="2000" id="exclude" placeholder="例如 WeChat.exe, chrome.exe" value="${escapeHtml(drafts.exclude ?? prefs.snapshotExcludedApps.join(', '))}" />
@@ -363,7 +364,7 @@ function bindEvents(root) {
       } else if (act === 'cancel-clear') {
         confirmClear = false;
         render();
-      } else if (['mode','capture','clear','exclude','reward'].includes(act)) {
+      } else if (['mode','capture','clear','retry','exclude','reward'].includes(act)) {
         confirmClear = false;
         const value = act === 'exclude' ? document.getElementById('exclude').value : el.dataset.value;
         await callTool('app_preferences', { action: act, value });

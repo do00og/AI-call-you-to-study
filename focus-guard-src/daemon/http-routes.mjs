@@ -1,3 +1,4 @@
+import { permitted } from '../shared/local-auth.mjs';
 import { studyReport } from '../shared/report.mjs';
 import {
   startSession,
@@ -204,18 +205,17 @@ export function evaluateFromExtension(store, payload) {
   );
 }
 
-export async function handleDaemonHttpRequest({ req, res, store, port, snapshots }) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204);
-    res.end();
-    return;
+export async function handleDaemonHttpRequest({ req, res, store, port, snapshots, keys }) {
+  const route = new URL(req.url || '/', 'http://127.0.0.1:' + port).pathname;
+  if (route !== '/health' && !permitted(req, res, keys, port, route.startsWith('/ext/'))) {
+    return sendJson(res, 403, { ok: false, error: 'not_authorized' });
   }
-
-  const urlObj = new URL(req.url || '/', `http://127.0.0.1:${port}`);
-  const route = urlObj.pathname;
+  if (req.method === 'OPTIONS') return res.writeHead(204).end();
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'GET' && route === '/ext/passes') {
+    const passes = store.getState().tempPasses.filter(p => p.expiresAt > Date.now());
+    return sendJson(res, 200, { passes: passes.map(p => ({ targetKey: p.targetKey })) });
+  }
 
   try {
     if (req.method === 'GET' && route === '/health') {
@@ -239,9 +239,9 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
       if (req.headers.origin) return sendJson(res, 403, { ok: false });
       const { action, value } = await readJsonBody(req);
       let message = '设置已保存';
-      if (action === 'clear' && value === 'confirm') {
-        const failures = snapshots.clear(store);
-        message = failures ? '有 ' + failures + ' 张快照未能清除，请检查文件权限。' : '已清空本地快照';
+      if ((action === 'clear' || action === 'retry') && value === 'confirm') {
+        const failures = snapshots.clear(store, action === 'retry');
+        message = failures ? '有 ' + failures + ' 张快照未能清除，请检查文件权限并执行 snapshots retry。' : action === 'retry' ? '已完成失败项重试' : '已清理快照索引和可删除的快照';
       } else {
         const patch = {};
         if (action === 'mode' && ['normal', 'strict', 'companion'].includes(value)) {

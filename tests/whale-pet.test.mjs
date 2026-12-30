@@ -6,7 +6,7 @@ import path from 'node:path';
 import { PetSessionManager } from '../src/pet-state.mjs';
 import { GuardCompanion, IDLE_CHAT_LINES, cleanSeenTitle } from '../src/guard-companion.mjs';
 import { runDeepSeekHarness } from '../src/deepseek-harness.mjs';
-import { createWhaleGuardDaemon, loadWhaleConfig } from '../src/whale-guard-entry.mjs';
+import { createWhaleGuardDaemon } from '../src/whale-guard-entry.mjs';
 import { renderSkillMarkdown } from '../install.mjs';
 
 test('PetSessionManager 默认加载大肥鱼 harness 外观并正确推送气泡与动作', () => {
@@ -60,7 +60,7 @@ test('runDeepSeekHarness 在未配置 API Key 时优雅返回免 Key 守护提�
 });
 
 test('config.example.json 存在且 renderSkillMarkdown 正确替换安装路径占位符', () => {
-  const cfg = loadWhaleConfig();
+  const cfg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname,'../config.example.json'), 'utf8'));
   assert.equal(cfg.focusGuardPort, 17430);
   assert.equal(cfg.petPort, 17435);
   assert.equal(cfg.defaultScheme, 'harness');
@@ -98,7 +98,7 @@ test('createWhaleGuardDaemon 支持单端口闭环启动、开启专注、切换
   const base = `http://127.0.0.1:${daemon.port}`;
   const startRes = await fetch(`${base}/ctrl/start-focus`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { authorization: 'Bearer ' + daemon.keys.token, 'content-type': 'application/json' },
     body: JSON.stringify({ subject: '机械制造基础', duration_minutes: 50 })
   }).then((r) => r.json());
   assert.equal(startRes.ok, true);
@@ -106,13 +106,13 @@ test('createWhaleGuardDaemon 支持单端口闭环启动、开启专注、切换
 
   const modeRes = await fetch(`${base}/ctrl/preferences`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { authorization: 'Bearer ' + daemon.keys.token, 'content-type': 'application/json' },
     body: JSON.stringify({ action: 'mode', value: 'companion' })
   }).then((r) => r.json());
   assert.equal(modeRes.ok, true);
   assert.equal(modeRes.state.rules.supervision, 'companion');
 
-  const statusRes = await fetch(`${base}/status`).then((r) => r.json());
+  const statusRes = await fetch(`${base}/status`, {headers:{authorization: "Bearer " + daemon.keys.token}}).then((r) => r.json());
   assert.equal(statusRes.ok, true);
   assert.equal(statusRes.state.focus.active, true);
   assert.equal(statusRes.report.level, 1);

@@ -12,7 +12,7 @@
 - **精确真实计时与跨午夜分桶**：基于真实时间差补偿跳 tick、防休眠暴增、前后台游戏分离（后台挂着 Steam 不误判）、非纸笔模式离座不虚增专注时长。
 - **三档监督模式**：
   - `normal`（普通监督）：先温和提醒，再次命中前二次核对前台 PID 再干预；
-  - `strict`（严格模式）：命中游戏或黑名单立即干预；
+  - `strict`（严格模式）：前台或后台游戏持续命中时，先提醒再干预；
   - `companion`（陪伴模式）：仅暖心提醒，绝不强杀进程。
 - **隐私优先的单窗口安全快照**：默认关闭，支持暂停、按应用排除与防符号链接安全清空；彻底移除旧版裸端口，改用禁 `Origin` + `/ctrl/claim-snapshot` 一次性认领 + Electron 单窗口 IPC 通道，且仅守护进程落盘。
 - **B 站源头净化 + 学习白噪音自动放行**：专注期自动隐藏 B 站推荐流与侧边栏，学习分区/白名单 UP 主直通；像《星际拓荒》篝火雨声这类标题含白噪音/环境音/学习 BGM 的伴音视频即使在游戏分区也会自动放行，同时拦截实况/解说/攻略钻空子。
@@ -21,9 +21,17 @@
 
 ---
 
-## 🚀 一键安装（Windows / macOS / Linux）
+## 安装与平台支持
 
-前置要求：**Node.js >= 20**。
+| 平台 | 可用范围 |
+| --- | --- |
+| Windows | 提供前台进程、空闲时间、游戏干预和可选单窗口快照。快照需要运行 Electron 桌宠。 |
+| Linux | 提供基础计时、CLI 和浏览器联动。X11 活动采集依赖 xdotool、xprintidle 和 ps，通知依赖 notify-send。没有窗口快照，默认 Windows 游戏列表不适用于原生 Linux 进程。 |
+| macOS | 提供基础计时、CLI 和浏览器联动。没有原生前台窗口、空闲检测或快照适配器。 |
+
+缺少平台采集能力时，离开电脑的时间也可能计入专注。非 Windows 平台的桌宠显示效果取决于桌面环境。
+
+前置要求：**Node.js >= 22.12.0**。Windows 建议使用 Node.js 24 LTS。
 
 ### Windows
 直接双击仓库根目录的 **`install.cmd`**，或在终端运行：
@@ -37,10 +45,27 @@ node install.mjs
 ```
 
 安装脚本会自动完成：
-1. 检查 Node.js 版本并安装 `npm` 依赖；
+1. 检查 Node.js 版本，执行 npm ci，验证 Electron 运行文件、koffi 和 ws，再运行全套测试。安装前请退出旧进程。Electron 直连失败时默认重试 npmmirror，保留包内校验。
 2. 从 [config.example.json](config.example.json) 生成本地 `config.json`（保留已有配置不覆盖）；
 3. 自动注入当前项目真实路径并安装 DSH Skill 到 `~/.dsh/skills/whale-focus-companion/SKILL.md`；
-4. 输出浏览器扩展加载目录。
+4. 在扩展目录生成本机专用凭据，输出加载目录。首次安装或升级后请重启两个进程，在扩展管理页重新加载扩展。
+
+### 本地访问和快照管理
+
+守护端和桌宠端每次启动分别生成令牌，CLI 自动读取。浏览器扩展使用单独的凭据，仅可调用扩展相关接口。健康检查无需凭据。桌宠直聊和扩展审理合计每分钟最多 6 次请求。仅在可信用户目录安装，不要分享 runtime-data、config.json 或 extension/local-auth.js。重新打包请使用 Git 跟踪的源码。扩展使用默认端口 17430 和 17435。
+
+快照默认关闭。清空时只删除受管目录下符合命名规则的普通文件。异常路径或符号链接仅移除索引并记录提示。权限或占用导致删除失败时保留记录，后台定期重试，也可只重试失败项。
+
+```bash
+npm run cli -- snapshots on
+npm run cli -- snapshots pause
+npm run cli -- snapshots exclude "WeChat.exe,chrome.exe"
+npm run cli -- snapshots off
+npm run cli -- snapshots clear --confirm
+npm run cli -- snapshots retry
+```
+
+清空不会关闭后续采集。排除应用只影响图片，窗口标题等原有活动记录独立工作。
 
 ---
 

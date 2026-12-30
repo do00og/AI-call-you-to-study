@@ -48,7 +48,8 @@ export function cleanSeenTitle(raw) {
 }
 
 export class GuardCompanion {
-  constructor({ session, focusGuardUrl }) {
+  constructor({ session, focusGuardUrl, headers = () => ({}) }) {
+    this.headers = headers;
     this.session = session;
     this.focusGuardUrl = focusGuardUrl;
     this.lastLineText = '';
@@ -162,7 +163,7 @@ export class GuardCompanion {
 
   async poll() {
     try {
-      const res = await fetch(`${this.focusGuardUrl}/status`, { signal: AbortSignal.timeout(2500) });
+      const res = await fetch(`${this.focusGuardUrl}/status`, { headers: this.headers(), signal: AbortSignal.timeout(2500) });
       if (!res.ok) {
         this.tracker.connected = false;
         return;

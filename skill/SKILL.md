@@ -6,6 +6,7 @@ description: 控制大肥鱼（DeepSeek Chan）桌面宠物与专注守护伴侣
 # 大肥鱼专注守护与桌面宠物（DeepSeek Harness 专版 v1.2.0）
 
 - 项目根目录：`{{WHALE_ROOT}}`（运行 `node install.mjs` 安装到 `~/.dsh/skills/whale-focus-companion/SKILL.md` 时会自动填入本机实际路径）
+- 快照默认关闭，用户要求重试删除失败项时运行 `node "{{WHALE_ROOT}}/src/whale-cli.mjs" snapshots retry`。CLI 自动读取本机凭据，无需用户提供令牌。
 - 默认端口：专注守护 `127.0.0.1:17430`，大肥鱼桌宠 `127.0.0.1:17435`（与猫猫版 `17420 / 17425` 完全隔离）
 - 零 DeepSeek API Key 也可完整运行专注守护、桌宠联动与本 Skill 全部命令。
 

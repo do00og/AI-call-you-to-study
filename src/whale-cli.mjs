@@ -16,20 +16,22 @@
  *   node src/whale-cli.mjs move <left|center|right> [--run]
  *   node src/whale-cli.mjs look <harness|deepseek|maid|cape|crew|...>
  */
+import { localHeaders } from '../focus-guard-src/shared/local-auth.mjs';
 import { loadWhaleConfig } from './whale-guard-entry.mjs';
 
 const cfg = loadWhaleConfig();
-const GUARD = `http://127.0.0.1:${process.env.WHALE_GUARD_PORT || cfg.focusGuardPort || 17430}`;
-const PET = `http://127.0.0.1:${process.env.WHALE_PET_PORT || cfg.petPort || 17435}`;
+const GUARD = `http://127.0.0.1:${Number(process.env.WHALE_GUARD_PORT || cfg.focusGuardPort || 17430)}`;
+const PET = `http://127.0.0.1:${Number(process.env.WHALE_PET_PORT || cfg.petPort || 17435)}`;
 const [cmd, ...rest] = process.argv.slice(2);
 
 async function req(url, method = 'GET', body = null) {
   const res = await fetch(url, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: localHeaders(url.startsWith(GUARD + '/') ? 'guard' : 'pet', new URL(url).port),
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(5000)
   });
+  if (!res.ok) throw Error('请求失败 HTTP ' + res.status);
   const text = await res.text();
   try {
     return JSON.parse(text);
@@ -53,6 +55,17 @@ async function main() {
       report: g?.report ? { level: g.report.level, xp: g.report.xp, minutes: g.report.minutes, rest: g.report.rest } : null,
       pet: p
     }, null, 2));
+    return;
+  }
+
+  if (cmd === 'snapshots') {
+    const [action, ...values] = rest;
+    const body = ['on','off','pause'].includes(action) ? { action:'capture', value:action } :
+      action === 'exclude' ? { action, value:values.join(' ') } :
+      action === 'retry' || (action === 'clear' && values[0] === '--confirm') ? { action, value:'confirm' } : null;
+    if (!body) throw Error('snapshots on | off | pause | exclude <apps> | clear --confirm | retry');
+    const result = await req(GUARD + '/ctrl/preferences', 'POST', body);
+    console.log(result.message);
     return;
   }
 
@@ -124,7 +137,7 @@ async function main() {
       console.error('用法：node src/whale-cli.mjs rules <action> <value>');
       process.exit(1);
     }
-    console.log(JSON.stringify(await req(`${GUARD}/ctrl/rules`, 'POST', { action, value }), null, 2));
+    console.log(JSON.stringify(await req(`${GUARD}/ctrl/manage-rules`, 'POST', { action, value }), null, 2));
     return;
   }
 

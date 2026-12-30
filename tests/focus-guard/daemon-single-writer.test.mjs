@@ -35,7 +35,7 @@ test('FocusGuardDaemon 单一写入者并发控制请求无 Lost Update', async 
     const post = (route, body) =>
       fetch(`${base}${route}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { authorization: 'Bearer ' + daemon.keys.token, 'content-type': 'application/json' },
         body: JSON.stringify(body)
       }).then((r) => r.json());
 
@@ -49,7 +49,7 @@ test('FocusGuardDaemon 单一写入者并发控制请求无 Lost Update', async 
     ]);
 
     await daemon.store.flush();
-    const statusRes = await fetch(`${base}/status`).then((r) => r.json());
+    const statusRes = await fetch(`${base}/status`, {headers:{authorization: "Bearer " + daemon.keys.token}}).then((r) => r.json());
     assert.equal(statusRes.ok, true);
     assert.equal(statusRes.state.focus.active, true);
     assert.equal(statusRes.state.focus.subject, '机械设计');

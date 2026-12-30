@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
  * 大肥鱼（DeepSeek Harness）一键安装与环境配置脚本（v1.2.0）
- * - 检查 Node.js 版本（>= 20）
- * - 自动安装 npm 依赖（如尚未安装）
+ * - 检查 Node.js 版本（>= 22.12.0）
+ * - 按锁文件安装依赖并验证运行环境
  * - 若缺少 config.json，自动从 config.example.json 生成（零 API Key 即可开箱运行）
  * - 将 skill/SKILL.md 自动替换实际项目路径后安装到 ~/.dsh/skills/whale-focus-companion/SKILL.md
  */
+import { installExtensionKey } from './focus-guard-src/shared/local-auth.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,32 +21,48 @@ const SKIP_SKILL = args.has('--skip-skill');
 
 function checkNodeVersion() {
   const major = Number(process.versions.node.split('.')[0]);
-  if (!Number.isFinite(major) || major < 20) {
-    console.error(`[install] 需要 Node.js >= 20，当前版本：v${process.versions.node}`);
+  if (!Number.isFinite(major) || major < 22 || (major === 22 && Number(process.versions.node.split('.')[1]) < 12)) {
+    console.error(`[install] 需要 Node.js >= 22.12，当前版本：v${process.versions.node}`);
     process.exit(1);
   }
   console.log(`[install] Node.js v${process.versions.node} ✓`);
 }
 
+function run(program, args, env = process.env) {
+  const result = spawnSync(program, args, { cwd: ROOT, stdio: 'inherit', env });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw Error('安装检查失败 ' + program + ' (' + result.status + ')');
+}
+
 function ensureDependencies() {
-  if (SKIP_NPM) {
-    console.log('[install] 已跳过 npm install (--skip-npm)');
-    return;
+  if (!SKIP_NPM) {
+    const ci = ['ci', '--ignore-scripts', '--no-audit', '--no-fund'];
+    if (process.platform === 'win32') run('cmd.exe', ['/d','/c','npm.cmd',...ci]);
+    else run('npm', ci);
+    const setup = ['node_modules/electron/install.js'];
+    try { run(process.execPath, setup); }
+    catch (error) {
+      if (process.env.ELECTRON_MIRROR) throw error;
+      console.log('Electron 直连失败，改用 npmmirror 镜像并保留包内校验。');
+      const version = JSON.parse(fs.readFileSync(path.join(ROOT,'node_modules/electron/package.json'))).version;
+      run(process.execPath, setup, { ...process.env, ELECTRON_MIRROR: 'https://npmmirror.com/mirrors/electron/', ELECTRON_CUSTOM_DIR: version });
+    }
   }
-  const hasWs = fs.existsSync(path.join(ROOT, 'node_modules', 'ws'));
-  const hasElectron = fs.existsSync(path.join(ROOT, 'node_modules', 'electron'));
-  if (hasWs && hasElectron) {
-    console.log('[install] node_modules 依赖已就绪 ✓');
-    return;
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT,'package-lock.json')));
+  for (const name of ['ws', 'koffi', 'electron']) {
+    const dir = path.join(ROOT, 'node_modules', name);
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir,'package.json')));
+    if (pkg.version !== lock.packages['node_modules/' + name].version) throw Error(name + ' 版本不符，请重新安装');
+    if (name === 'electron') {
+      const bin = fs.readFileSync(path.join(dir, 'path.txt'), 'utf8').trim();
+      const dist = path.join(dir, 'dist');
+      if (!fs.statSync(path.join(dist, bin)).isFile() ||
+          fs.readFileSync(path.join(dist, 'version'), 'utf8').trim().replace(/^v/, '') !== pkg.version)
+        throw Error('Electron 运行文件缺失或版本不符');
+    }
   }
-  console.log('[install] 正在安装 npm 依赖（首次安装 Electron 可能需要 1~2 分钟）...');
-  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const res = spawnSync(npmCmd, ['install'], { cwd: ROOT, stdio: 'inherit' });
-  if (res.status !== 0) {
-    console.error('[install] npm install 失败，请检查网络连接或手动运行 npm install。');
-    process.exit(res.status || 1);
-  }
-  console.log('[install] npm 依赖安装完成 ✓');
+  run(process.execPath, ['-e', "require('ws');require('koffi');require('electron')"]);
+  run(process.execPath, ['--test', 'tests/focus-guard/*.test.mjs', 'tests/*.test.mjs']);
 }
 
 function ensureConfig() {
@@ -105,6 +122,7 @@ const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURL
 if (isDirectRun) {
   checkNodeVersion();
   ensureDependencies();
+  installExtensionKey();
   ensureConfig();
   installDshSkill();
   printNextSteps();

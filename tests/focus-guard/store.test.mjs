@@ -69,7 +69,7 @@ test('FocusStore urgent=true 立即异步落盘且并发 flush 串行无损', as
 
 test('pruneSnapshots 跨日期严格限制全局总数 <= 200 张并优先淘汰最旧文件', () => {
   const state = createDefaultState();
-  const now = new Date('2026-12-28T10:00:00+08:00').getTime();
+  const now = new Date(2026,11,28,10).getTime();
   const yesterdayKey = getTodayKey(now - 12 * 3600_000);
   const todayKey = getTodayKey(now);
 
@@ -99,7 +99,7 @@ test('pruneSnapshots 跨日期严格限制全局总数 <= 200 张并优先淘汰
 
 test('pruneSnapshots 在无新增截图时也能独立清理超过 24 小时的过期截图', () => {
   const state = createDefaultState();
-  const now = new Date('2026-12-28T10:00:00+08:00').getTime();
+  const now = new Date(2026,11,28,10).getTime();
   const oldKey = '2026-12-26';
   state.daily[oldKey] = {
     date: oldKey,

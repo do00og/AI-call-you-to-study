@@ -1,3 +1,4 @@
+import { publishKey } from '../shared/local-auth.mjs';
 import http from 'node:http';
 import {
   DAEMON_PORT,
@@ -48,7 +49,7 @@ export class FocusGuardDaemon {
   async start() {
     this.store.load();
     this.server = http.createServer((req, res) =>
-      handleDaemonHttpRequest({ req, res, snapshots: this.snapshots, store: this.store, port: this.port })
+      handleDaemonHttpRequest({ req, res, keys: this.keys, snapshots: this.snapshots, store: this.store, port: this.port })
     );
 
     await new Promise((resolve, reject) => {
@@ -59,7 +60,13 @@ export class FocusGuardDaemon {
         if (addr && typeof addr === 'object' && addr.port) {
           this.port = addr.port;
         }
-        resolve();
+        try {
+          this.keys = publishKey('guard', this.port, this.store.dataDir);
+          resolve();
+        } catch (err) {
+          this.server.close();
+          reject(err);
+        }
       });
     });
 

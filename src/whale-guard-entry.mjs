@@ -5,6 +5,7 @@
  * - 默认端口 17430（桌宠端口 17435），与猫猫版 (17420 / 17425) 零冲突
  * - 截图采用一次性认领 (/ctrl/claim-snapshot) + 单窗口 IPC 通道，仅守护进程落盘
  */
+import { localHeaders, runtime } from '../focus-guard-src/shared/local-auth.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +13,7 @@ import { FocusGuardDaemon } from '../focus-guard-src/daemon/server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const DATA_DIR = path.join(ROOT, 'runtime-data');
+const DATA_DIR = runtime;
 
 export function loadWhaleConfig(rootDir = ROOT) {
   const cfgPath = path.join(rootDir, 'config.json');
@@ -44,7 +45,7 @@ export function createWhaleGuardDaemon({ dataDir = DATA_DIR, port, petPort, ...r
       try {
         const res = await fetch(`http://127.0.0.1:${targetPetPort}/ctrl/snapshot`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: localHeaders('pet', targetPetPort, dataDir),
           body: JSON.stringify({ id: cleanId }),
           signal: AbortSignal.timeout(4500)
         });

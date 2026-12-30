@@ -638,6 +638,14 @@ function runPetHost({ url, parentPid = 0, tray: withTray = true }) {
   // a pet is not an app to switch to
   if (process.platform === 'darwin') app.dock?.hide();
   app.whenReady().then(async () => {
+    // Only requests from our own Electron pages receive the renderer credential.
+    session.defaultSession.webRequest.onBeforeSendHeaders({urls: ['http://127.0.0.1/api/*']}, (details, done) => {
+      const headers = details.requestHeaders;
+      if (key && ours(details.url) && ours(details.webContents?.getURL())) {
+        headers.Authorization = 'Bearer ' + key;
+      }
+      done({ requestHeaders: headers });
+    });
     cursor = createCursorSource({ screen });
     app.once('will-quit', () => cursor.close());
     // macOS asks once, before the page first opens the microphone
