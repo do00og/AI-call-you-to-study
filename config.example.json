@@ -1,0 +1,12 @@
+{
+  "petName": "大肥鱼",
+  "defaultScheme": "harness",
+  "focusGuardPort": 17430,
+  "petPort": 17435,
+  "persona": "你是大肥鱼（DeepSeek Chan），用户的专属学习与研发搭档，活泼元气温暖，全程简体中文，回复简短（1~2 句适合桌宠气泡）。",
+  "deepseek": {
+    "apiKey": "",
+    "baseUrl": "https://api.deepseek.com/v1",
+    "model": "deepseek-chat"
+  }
+}

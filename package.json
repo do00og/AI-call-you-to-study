@@ -1,13 +1,15 @@
 {
   "name": "whale-focus-companion",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "大肥鱼（DeepSeek Harness）桌面宠物 + 全维度专注守护伴侣（支持 DeepSeek Harness Skill 与独立 DeepSeek API 直聊）",
+  "description": "大肥鱼（DeepSeek Harness）桌面宠物 + 全维度专注守护伴侣 v1.2.0（与 antigravity-maomao 主分支核心引擎 1:1 同步）",
   "scripts": {
+    "setup": "node install.mjs",
     "start": "node src/whale-pet-daemon.mjs --auto-window --with-guard",
     "guard": "node src/whale-guard-entry.mjs",
-    "cli": "node src/whale-cli.mjs"
+    "cli": "node src/whale-cli.mjs",
+    "test": "node --test tests/focus-guard/*.test.mjs tests/*.test.mjs"
   },
   "dependencies": {
     "electron": "^44.13.3",

@@ -66,6 +66,21 @@ export const ENTERTAINMENT_KEYWORDS = [
   '直播回放', '高燃混剪', '名场面', '沙雕', '游戏评测', '攻略', '排位', '五杀'
 ];
 
+// 学习伴音 / 白噪音 / 环境音关键词（即便是游戏场景白噪音也属于专注辅助音效）
+export const AMBIENT_STUDY_AUDIO_KEYWORDS = [
+  '白噪音', '白噪声', '环境音', '自然音', '雨声', '雷雨声', '篝火声', '炉火声',
+  '海浪声', '风声', '溪水声', '鸟鸣声', '学习bgm', '专注bgm', '自习bgm',
+  '学习音乐', '专注音乐', '纯音乐', '轻音乐', '钢琴曲', 'lo-fi', 'lofi',
+  'study with me', '一起学习', '自习室', '番茄钟', 'white noise', 'ambient',
+  'soundscape', 'study music', 'focus music'
+];
+
+// 防止游戏实况/剧情/擦边 ASMR 借白噪音标题混过
+export const AMBIENT_AUDIO_EXCLUDE_KEYWORDS = [
+  '实况', '解说', '攻略', '测评', '评测', '鬼畜', '混剪', '整活',
+  '切片', 'asmr', '擦边', '抽卡', '剧情', '流程', '通关', '速通', '排位', '五杀'
+];
+
 // 默认常见游戏进程（Windows 小写）
 export const DEFAULT_GAME_PROCESSES = [
   'yuanshen.exe', 'genshinimpact.exe', 'starrail.exe', 'zenlesszonezero.exe',
@@ -78,7 +93,7 @@ export const DEFAULT_GAME_PROCESSES = [
   'naraka.exe', 'overwatch.exe', 'honkai3rd.exe'
 ];
 
-// 默认安卓娱乐/游戏 App 包名（供 ADB 监控判定）
+// 默认安卓娱乐/游戏 App 包名（供 ADB 监控判定；命中时除退回桌面熄屏外还会 force-stop）
 export const DEFAULT_ANDROID_BLOCKED_APPS = {
   'tv.danmaku.bili': 'B站(手机版)',
   'com.ss.android.ugc.aweme': '抖音',
@@ -87,6 +102,9 @@ export const DEFAULT_ANDROID_BLOCKED_APPS = {
   'com.xingin.xhs': '小红书',
   'com.sina.weibo': '微博',
   'com.zhihu.android': '知乎(手机版)',
+  'com.baidu.tieba': '百度贴吧',
+  'com.coolapk.market': '酷安',
+  'jp.pxv.android': 'Pixiv',
   'com.tencent.tmgp.sgame': '王者荣耀',
   'com.tencent.tmgp.pubgmhd': '和平精英',
   'com.miHoYo.Yuanshen': '原神',
@@ -99,6 +117,80 @@ export const DEFAULT_ANDROID_BLOCKED_APPS = {
   'com.twitter.android': 'X / Twitter',
   'org.telegram.messenger': 'Telegram'
 };
+
+// 严格白名单模式默认放行的安卓 App（基础系统工具 + 音乐 + 学习/查词）
+export const DEFAULT_ANDROID_WHITELIST_EXACT = [
+  // 基础系统工具（含 vivo/OriginOS 常见包名）
+  'com.android.systemui',
+  'com.android.settings',
+  'com.android.phone',
+  'com.android.dialer',
+  'com.android.incallui',
+  'com.android.contacts',
+  'com.android.mms',
+  'com.android.deskclock',
+  'com.android.calculator2',
+  'com.android.calendar',
+  'com.android.permissioncontroller',
+  'com.google.android.permissioncontroller',
+  'com.bbk.launcher2',
+  'com.vivo.launcher',
+  'com.vivo.upslide',
+  'com.vivo.smartmultiwindow',
+  'com.vivo.calculator',
+  'com.android.bbkcalculator',
+  'com.bbk.calendar',
+  'com.android.bbklog',
+  'com.vivo.daemonService',
+  'com.vivo.permissionmanager',
+  'com.iqoo.secure',
+  // 音乐软件
+  'com.netease.cloudmusic',
+  'com.tencent.qqmusic',
+  'com.kugou.android',
+  'com.kugou.android.lite',
+  'cn.kuwo.player',
+  'com.spotify.music',
+  'com.apple.android.music',
+  'com.luna.music',
+  'com.android.bbkmusic',
+  'com.vivo.music',
+  // 学习 / 查词 / PDF / 笔记 / 扫描工具
+  'com.eusoft.eudic',
+  'com.youdao.dict',
+  'com.youdao.translator',
+  'com.maimemo.android.momo',
+  'com.jiongji.andriod.card',
+  'com.ichi2.anki',
+  'cn.wps.moffice_eng',
+  'com.adobe.reader',
+  'com.intsig.camscanner',
+  'notion.id',
+  'md.obsidian',
+  'com.yinxiang',
+  'com.chaoxing.mobile',
+  'com.xuetangx.ykt',
+  'cc.forestapp',
+  'com.plan.kot32.tomatotodo',
+  'com.microsoft.office.officehubrow',
+  'com.microsoft.office.onenote',
+  'com.xodo.pdf.reader',
+  'com.netease.edu.ucmooc',
+  'com.vivo.notes',
+  'com.android.notes'
+];
+
+export const DEFAULT_ANDROID_WHITELIST_REGEX =
+  /(launcher|systemui|keyguard|incallui|dialer|telecom|telephony|contacts|deskclock|clock|alarm|calculator|calendar|settings|permissioncontroller|packageinstaller|inputmethod|ime\.|gboard|sogou\.inputmethod|baidu\.input|iflytek\.inputmethod|shanbay|eudic|youdao|anki|camscanner|wps\.moffice|bbkmusic|cloudmusic|qqmusic|spotify)/i;
+
+export function isAndroidWhitelisted(pkg = '', customWhitelist = []) {
+  const clean = String(pkg || '').trim();
+  if (!clean) return true;
+  if (DEFAULT_ANDROID_WHITELIST_EXACT.includes(clean)) return true;
+  if (Array.isArray(customWhitelist) && customWhitelist.includes(clean)) return true;
+  if (DEFAULT_ANDROID_WHITELIST_REGEX.test(clean)) return true;
+  return false;
+}
 
 // 默认精简高频 NSFW 域名库（仅做本地离线第一层防线，可扩展，不记录日志明文）
 export const DEFAULT_NSFW_DOMAINS = [
@@ -240,6 +332,18 @@ export function evaluateBilibiliPage({
     return {
       decision: 'allow',
       reason: `白名单教学 UP 主（${uploader}），乖乖看网课吧～`,
+      bvid
+    };
+  }
+
+  // 学习白噪音 / 环境音 / 专注 BGM 放行（即使投稿在游戏等分区也允许作为学习伴音）
+  const lowerTitle = String(title || '').toLowerCase();
+  const hasAmbientKeyword = AMBIENT_STUDY_AUDIO_KEYWORDS.some((w) => lowerTitle.includes(w));
+  const hasAmbientExclude = AMBIENT_AUDIO_EXCLUDE_KEYWORDS.some((w) => lowerTitle.includes(w));
+  if (hasAmbientKeyword && !hasAmbientExclude) {
+    return {
+      decision: 'allow',
+      reason: '判定为学习白噪音/环境音/专注BGM，安心听着复习吧～',
       bvid
     };
   }

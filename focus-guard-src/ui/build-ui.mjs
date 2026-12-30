@@ -9,7 +9,19 @@ const DIST_DIR = path.join(PLUGIN_ROOT, 'dist');
 fs.mkdirSync(DIST_DIR, { recursive: true });
 
 const built = await esbuild.build({
-  entryPoints: [path.join(__dirname, 'app.js')],
+  stdin: { contents: fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8'), sourcefile: 'app.js' },
+  // Use the SDK's browser bundle without scanning parent directories for node_modules.
+  plugins: [{
+    name: 'mcp-apps-browser',
+    setup(build) {
+      build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({
+        path: 'app-with-deps', namespace: 'sdk'
+      }));
+      build.onLoad({ filter: /.*/, namespace: 'sdk' }, () => ({
+        contents: fs.readFileSync(fileURLToPath(import.meta.resolve('@modelcontextprotocol/ext-apps/app-with-deps')), 'utf8')
+      }));
+    }
+  }],
   bundle: true,
   format: 'iife',
   minify: true,
@@ -152,5 +164,5 @@ const html = `<!doctype html>
 `;
 
 const outPath = path.join(DIST_DIR, 'app.html');
-fs.writeFileSync(outPath, html, 'utf-8');
+fs.writeFileSync(outPath, html.replace(/[ \t]+$/gm, ''), 'utf-8');
 console.log(`Built single-file MCP App UI: ${outPath} (${Buffer.byteLength(html)} bytes)`);

@@ -24,6 +24,10 @@ const MOOD_INFO = {
 let currentState = null;
 let selectedSubject = '微机原理';
 let selectedMinutes = 50;
+const drafts = {};
+let confirmClear = false;
+let revision = 0;
+const editing = () => document.activeElement?.matches('input, select');
 let pollTimer = null;
 let countdownTimer = null;
 let statusMessage = '';
@@ -31,7 +35,7 @@ let unlockMode = 'quiz';
 let unlockAnswers = ['', ''];
 let unlockPledgeInput = '';
 
-const app = new App({ name: '猫猫专注守护', version: '1.0.0' }, {});
+const app = new App({ name: '猫猫专注守护', version: '1.2.0' }, {});
 
 function fmtMMSS(totalSeconds) {
   const s = Math.max(0, Math.floor(totalSeconds || 0));
@@ -55,7 +59,9 @@ function setFeedback(msg) {
 
 async function callTool(name, args = {}) {
   try {
+    revision++;
     const res = await app.callServerTool({ name, arguments: args });
+    if (res?.isError) throw new Error(res.content?.[0]?.text || '操作未完成');
     if (res?.structuredContent) {
       currentState = res.structuredContent;
     }
@@ -70,10 +76,11 @@ async function callTool(name, args = {}) {
 }
 
 async function pollState() {
-  if (!app.getHostCapabilities()?.serverTools) return;
+  if (!app.getHostCapabilities()?.serverTools || editing()) return;
+  const started = revision;
   try {
     const res = await app.callServerTool({ name: 'app_poll_state', arguments: {} });
-    if (res?.structuredContent) {
+    if (started === revision && !editing() && res?.structuredContent) {
       currentState = res.structuredContent;
       render();
     }
@@ -82,6 +89,46 @@ async function pollState() {
 
 function canSendMessage() {
   return Boolean(app.getHostCapabilities()?.message);
+}
+
+function studyCards({report: r, rules: prefs = {}, focus}) {
+  if (!r) return '';
+  const active = prefs.snapshotsEnabled && !prefs.snapshotsPaused;
+  const btn = (act, value, label, disabled = false) =>
+    `<button class="btn ghost sm" data-action="${act}" data-value="${value}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+  const modes = { companion: '陪伴', normal: '普通', strict: '严格' };
+  return `<section class="card">
+    <div class="card-head"><h3>学习复盘</h3><span class="badge ok">Lv.${r.level} · ${r.xp} XP</span></div>
+    <div style="white-space:pre-line;line-height:1.8">${escapeHtml(r.summary)}</div>
+    <div class="row gap-sm wrap-row mt-sm">
+      ${!focus.active ? btn('recommend', '', '采用建议时长') : ''}
+      ${canSendMessage() ? btn('recap', '', '发送摘要给猫猫复盘') : ''}
+    </div>
+    <div class="muted small mt-sm">每专注 1 分钟积累 1 XP，距下一级还差 ${60-r.xp%60} XP</div>
+    <progress style="width:100%;accent-color:#9176ef" max="60" value="${r.xp%60}"></progress>
+    <div class="row gap-sm wrap-row mt-xs">
+      ${btn('reward','cheer','Lv.2 打气舞',r.level<2)}
+      ${btn('reward','outfit','Lv.3 换上星光套装',r.level<3)}
+    </div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h3>游戏与手机监督</h3></div>
+    <div class="chips">${Object.entries(modes).map(([key,label]) =>
+      `<button class="chip ${prefs.supervision === key ? 'active' : ''}" data-action="mode" data-value="${key}">${label}</button>`).join('')}</div>
+    <p class="small muted">陪伴只提醒，不关游戏或操作手机。普通只尝试关闭持续在前台的游戏。严格还会尝试关闭后台游戏和启动器。普通和严格沿用手机规则，浏览器规则独立生效。</p>
+    <div class="card-head"><h3>本地窗口快照</h3><span class="badge">${active ? '已开启' : prefs.snapshotsEnabled ? '已暂停' : '已关闭'}</span></div>
+    <div class="muted small">开启后，专注期间和平时都会定时或在切窗后记录前台窗口。最多保留 24 小时、200 张。排除名单只影响快照，窗口足迹仍会记录。</div>
+    <div class="row gap-sm wrap-row mt-sm">
+      ${active ? btn('capture','pause','暂停') : btn('capture','on',prefs.snapshotsEnabled ? '继续' : '开启快照')}
+      ${prefs.snapshotsEnabled ? btn('capture','off','关闭') : ''}
+      ${btn('clear','confirm',confirmClear ? '确认删除全部已记录快照' : '清空快照')}
+      ${confirmClear ? btn('cancel-clear','','取消') : ''}
+    </div>
+    <label class="small">排除应用（用逗号分隔进程名）
+      <input class="input" style="width:100%" maxlength="2000" id="exclude" placeholder="例如 WeChat.exe, chrome.exe" value="${escapeHtml(drafts.exclude ?? prefs.snapshotExcludedApps.join(', '))}" />
+    </label>
+    ${btn('exclude','','保存排除名单')}
+  </section>`;
 }
 
 function render() {
@@ -246,13 +293,15 @@ function render() {
                 </select>
               </div>
               <div class="checks mt-sm">
-                <label class="check"><input id="chk-phone" type="checkbox" checked /> 手机已插线托管或放到够不着的地方</label>
-                <label class="check"><input id="chk-paper" type="checkbox" /> 纸笔做题模式（看教材算题不误报空闲）</label>
+                <label class="check"><input id="chk-phone" type="checkbox" ${drafts.phone !== false ? "checked" : ""} /> 手机已插线托管或放到够不着的地方</label>
+                <label class="check"><input id="chk-paper" type="checkbox" ${(drafts.paper ?? focus.paperMode) ? "checked" : ""} /> 纸笔做题模式（看教材算题不误报空闲）</label>
               </div>
               <button class="btn primary full mt-sm" data-action="start-focus">开始专注，让猫猫看住我 ✨</button>
             </section>`
           : ''
       }
+
+      ${studyCards(s)}
 
       <section class="card">
         <div class="card-head">
@@ -278,7 +327,7 @@ function render() {
       <section class="card">
         <div class="card-head"><h3>🛡️ 快捷规则与隐私护盾</h3></div>
         <div class="row gap-sm">
-          <input id="rule-input" class="input" placeholder="输入域名（如 example.com）或 UP 主名..." />
+          <input id="rule-input" value="${escapeHtml(drafts.rule)}" class="input" placeholder="输入域名（如 example.com）或 UP 主名..." />
         </div>
         <div class="row gap-sm mt-xs wrap-row">
           <button class="btn ghost sm" data-action="rule-add" data-kind="add_whitelist_uploader">+ 教学 UP 主白名单</button>
@@ -299,7 +348,26 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action]').forEach((el) => {
     el.addEventListener('click', async () => {
       const act = el.getAttribute('data-action');
-      if (act === 'pick-subject') {
+      if (act === 'recommend') {
+        selectedMinutes = currentState.report.minutes;
+        setFeedback('已选择 ' + selectedMinutes + ' 分钟，确认科目后即可开始。');
+      } else if (act === 'recap') {
+        try {
+          await app.sendMessage({ role: 'user', content: [{ type: 'text',
+            text: '请只根据这份学习汇总复盘，给出一句鼓励和一条明天能实践的建议。不要推测未记录的原因。\n' + currentState.report.summary }] });
+          setFeedback('学习摘要已发给猫猫。');
+        } catch { setFeedback('发送失败，请在对话中让猫猫调用 get_study_report。'); }
+      } else if (act === 'clear' && !confirmClear) {
+        confirmClear = true;
+        render();
+      } else if (act === 'cancel-clear') {
+        confirmClear = false;
+        render();
+      } else if (['mode','capture','clear','exclude','reward'].includes(act)) {
+        confirmClear = false;
+        const value = act === 'exclude' ? document.getElementById('exclude').value : el.dataset.value;
+        await callTool('app_preferences', { action: act, value });
+      } else if (act === 'pick-subject') {
         selectedSubject = el.getAttribute('data-value') || '微机原理';
         render();
       } else if (act === 'start-focus') {
@@ -307,6 +375,7 @@ function bindEvents(root) {
         const dur = Number(document.getElementById('duration-select')?.value || selectedMinutes);
         const phoneIso = Boolean(document.getElementById('chk-phone')?.checked);
         const paper = Boolean(document.getElementById('chk-paper')?.checked);
+        delete drafts.paper;
         selectedSubject = sub;
         selectedMinutes = dur;
         await callTool('start_focus', {
@@ -369,12 +438,23 @@ function bindEvents(root) {
           setFeedback('先在输入框里填上域名或 UP 主名哦～');
           return;
         }
+        drafts.rule = '';
         await callTool('manage_rules', { action: kind, value: val });
         if (input) input.value = '';
       }
     });
   });
 
+  for (const input of root.querySelectorAll('input, select')) {
+    input.oninput = () => {
+      if (input.id === 'custom-subject') selectedSubject = input.value;
+      if (input.id === 'duration-select') selectedMinutes = Number(input.value);
+      if (input.id === 'chk-phone') drafts.phone = input.checked;
+      if (input.id === 'chk-paper') drafts.paper = input.checked;
+      if (input.id === 'exclude') drafts.exclude = input.value;
+      if (input.id === 'rule-input') drafts.rule = input.value;
+    };
+  }
   const pledgeInput = document.getElementById('pledge-input');
   if (pledgeInput) {
     pledgeInput.addEventListener('input', (e) => {
@@ -388,7 +468,7 @@ app.ontoolinput = () => {
   if (!currentState) render();
 };
 app.ontoolresult = (result) => {
-  if (result?.structuredContent) {
+  if (result?.structuredContent?.focus) {
     currentState = result.structuredContent;
     render();
   }
@@ -421,7 +501,7 @@ async function boot() {
       currentState.unlockFlow.remainingSeconds -= 1;
       dirty = true;
     }
-    if (dirty) render();
+    if (dirty && !editing()) render();
   }, 1000);
 }
 
