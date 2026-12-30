@@ -133,3 +133,23 @@ test('清理失效快照，保留权限失败记录，重试不会删除后来�
   assert.equal(day.snapshots.length,0);
   assert.equal(fs.readFileSync(other,'utf8'),'untouched');
 });
+import {request} from '../console/client.mjs';
+
+test('桌面控制台读取统计并操作隔离的专注会话',async t=>{
+ const dir=temp(t);
+ const guard=createWhaleGuardDaemon({dataDir:dir, port:0, tickMs:0,platform:{dispose(){}}});
+ await guard.start();
+ const call=(name,args)=>request(guard.port,name,args,dir);
+ try{
+ const state=await call('app_poll_state');assert.equal(state.days.length,28);
+ assert.equal(state.daily,undefined);
+ await assert.rejects(call('unknown'));
+ const saved=await call('app_preferences',{action:'subject-save',value:'示例'});
+ assert.equal(saved.rules.subjects[0].name,'示例');
+ const focus=await call('start_focus',{duration_minutes:25,subject:'示例'});
+ assert.ok(focus.focus.remainingSeconds>1400);
+ assert.ok((await call('toggle_paper_mode',{enabled:true})).focus.paperMode);
+ assert.ok((await call('request_early_exit',{action:'begin'})).unlockFlow.active);
+ assert.equal((await call('request_early_exit',{action:'cancel'})).unlockFlow.active,false);
+ }finally{await guard.stop()}
+});
