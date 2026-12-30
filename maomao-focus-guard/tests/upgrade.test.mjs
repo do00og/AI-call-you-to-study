@@ -178,3 +178,22 @@ test('采集超时后可返回兜底结果并清理挂起请求', {timeout:1500}
   assert.equal(adapter.pendingResolve,null);
   assert.equal(adapter.worker,null);
 });
+
+test('B 站游戏分区内的学习白噪音/环境音自动放行，但游戏实况仍被拦截', async () => {
+  const { evaluateBilibiliPage } = await import('../src/shared/rules.mjs');
+  const ambient = evaluateBilibiliPage({
+    url: 'https://www.bilibili.com/video/BV1outerwilds',
+    title: '《星际拓荒Outer Wilds》白噪音/环境音：篝火声| 风雨声| 雷声| 鸟鸣声| 乐器声',
+    zone: '游戏轻剪辑',
+    focusSubject: '机械制造基础'
+  });
+  assert.equal(ambient.decision, 'allow');
+
+  const gameplay = evaluateBilibiliPage({
+    url: 'https://www.bilibili.com/video/BV1gameplay01',
+    title: '《星际拓荒Outer Wilds》实况解说 雨声环境音太棒了',
+    zone: '单机游戏',
+    focusSubject: '机械制造基础'
+  });
+  assert.equal(gameplay.decision, 'block');
+});

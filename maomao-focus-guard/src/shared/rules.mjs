@@ -66,6 +66,21 @@ export const ENTERTAINMENT_KEYWORDS = [
   '直播回放', '高燃混剪', '名场面', '沙雕', '游戏评测', '攻略', '排位', '五杀'
 ];
 
+// 学习伴音 / 白噪音 / 环境音关键词（即便是游戏场景白噪音也属于专注辅助音效）
+export const AMBIENT_STUDY_AUDIO_KEYWORDS = [
+  '白噪音', '白噪声', '环境音', '自然音', '雨声', '雷雨声', '篝火声', '炉火声',
+  '海浪声', '风声', '溪水声', '鸟鸣声', '学习bgm', '专注bgm', '自习bgm',
+  '学习音乐', '专注音乐', '纯音乐', '轻音乐', '钢琴曲', 'lo-fi', 'lofi',
+  'study with me', '一起学习', '自习室', '番茄钟', 'white noise', 'ambient',
+  'soundscape', 'study music', 'focus music'
+];
+
+// 防止游戏实况/剧情/擦边 ASMR 借白噪音标题混过
+export const AMBIENT_AUDIO_EXCLUDE_KEYWORDS = [
+  '实况', '解说', '攻略', '测评', '评测', '鬼畜', '混剪', '整活',
+  '切片', 'asmr', '擦边', '抽卡', '剧情', '流程', '通关', '速通', '排位', '五杀'
+];
+
 // 默认常见游戏进程（Windows 小写）
 export const DEFAULT_GAME_PROCESSES = [
   'yuanshen.exe', 'genshinimpact.exe', 'starrail.exe', 'zenlesszonezero.exe',
@@ -317,6 +332,18 @@ export function evaluateBilibiliPage({
     return {
       decision: 'allow',
       reason: `白名单教学 UP 主（${uploader}），乖乖看网课吧～`,
+      bvid
+    };
+  }
+
+  // 学习白噪音 / 环境音 / 专注 BGM 放行（即使投稿在游戏等分区也允许作为学习伴音）
+  const lowerTitle = String(title || '').toLowerCase();
+  const hasAmbientKeyword = AMBIENT_STUDY_AUDIO_KEYWORDS.some((w) => lowerTitle.includes(w));
+  const hasAmbientExclude = AMBIENT_AUDIO_EXCLUDE_KEYWORDS.some((w) => lowerTitle.includes(w));
+  if (hasAmbientKeyword && !hasAmbientExclude) {
+    return {
+      decision: 'allow',
+      reason: '判定为学习白噪音/环境音/专注BGM，安心听着复习吧～',
       bvid
     };
   }
