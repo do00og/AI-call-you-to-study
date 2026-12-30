@@ -1,6 +1,6 @@
 import { permitted } from '../shared/local-auth.mjs';
 import { editSubjects } from '../shared/subjects.mjs';
-import { studyReport } from '../shared/report.mjs';
+import { dashboard, studyReport } from '../shared/report.mjs';
 import {
   startSession,
   archiveCompletedSession,
@@ -222,6 +222,10 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
   try {
     if (req.method === 'GET' && route === '/health') {
       return sendJson(res, 200, { ok: true, pid: process.pid, port });
+    }
+
+    if (req.method === 'GET' && route === '/ext/dashboard') {
+      return sendJson(res, 200, dashboard(store.getState()));
     }
 
     if (req.method === 'GET' && route === '/status') {

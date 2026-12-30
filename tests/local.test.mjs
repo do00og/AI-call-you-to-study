@@ -39,6 +39,12 @@ test('控制和状态要求进程令牌，扩展仅能调用指定接口，CLI �
     assert.equal(guard.store.getState().focus.active,false);
     assert.equal((await post('/ext/heartbeat',ext)).status,200);
     assert.equal((await post('/ext/heartbeat',{...ext,authorization:''})).status,403);
+    const beforeDashboard = structuredClone(guard.store.getState().live);
+    const panel = await (await fetch(base+'/ext/dashboard',{headers:ext})).json();
+    assert.equal(panel.days.length,7);
+    assert.equal(panel.state,undefined);
+    assert.deepEqual(guard.store.getState().live,beforeDashboard);
+    assert.equal((await fetch(base+'/ext/dashboard')).status,403);
     assert.deepEqual(JSON.parse(await cli('subjects','list')), []);
     await cli('subjects','save','阅读','精读，泛读,精读');
     await cli('subjects','rename','阅读','每日阅读');

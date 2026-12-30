@@ -1,4 +1,4 @@
-﻿import './local-auth.js';
+import './local-auth.js';
 const DAEMON_URL = 'http://127.0.0.1:17430';
 
 async function syncHeartbeat(extra = {}) {
@@ -152,15 +152,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
     if (message?.type === 'GET_STATE') {
-      const data = await syncHeartbeat();
-      const stored = await chrome.storage.local.get([
-        'daemonOnline', 'focus', 'rules', 'pendingCount', 'mood', 'lastSyncAt'
-      ]);
-      sendResponse({ ok: true, data, stored });
+      try {
+        const response = await fetch(DAEMON_URL + '/ext/dashboard', {
+          headers: { Authorization: 'Bearer ' + globalThis.whaleKey },
+          signal: AbortSignal.timeout(4000)
+        });
+        sendResponse(response.ok ? await response.json() : { error: response.status });
+      } catch {
+        sendResponse({ error: 'offline' });
+      }
       return;
     }
     sendResponse({ ok: false });
   })();
   return true;
 });
-

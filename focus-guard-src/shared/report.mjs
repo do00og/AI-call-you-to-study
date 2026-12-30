@@ -46,3 +46,20 @@ export function studyReport(state, now = Date.now()) {
   ].join('\n');
   return { date, summary, minutes, rest, xp, level, hour, activeDays, recentSeconds: recent, sampleSize: sample.length };
 }
+
+export function dashboard(state, now = Date.now()) {
+  const report = studyReport(state, now);
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() + i - 6);
+    const date = getTodayKey(d);
+    const day = state.daily[date];
+    return { date, seconds: day?.focusSeconds || 0, rounds: day?.completedSessions || 0 };
+  });
+  return {
+    days, subject: state.focus.active ? state.focus.subject || '专注中' : '',
+    paper: !!state.focus.paperMode, pending: state.pendingReviews.length,
+    purify: state.rules.bilibiliPurifyEnabled !== false,
+    minutes: report.minutes, rest: report.rest
+  };
+}

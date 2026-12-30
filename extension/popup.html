@@ -1,30 +1,149 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
+  <meta charset="utf-8" /><title>大肥鱼 · 专注控制台</title>
   <style>
     body {
-      width: 280px; margin: 0; padding: 14px;
-      background: #0f111a; color: #f5f3ff;
-      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; font-size: 13px;
+      margin: 0;
+      padding: 18px;
+      width: 350px;
+      color: #ebf5ff;
+      background: #09182a;
+      font: 13px/1.6 system-ui;
+      font-variant-numeric: tabular-nums;
     }
-    .head { font-weight: 700; font-size: 14px; margin-bottom: 8px; }
-    .card {
-      background: #0f172a; border: 1px solid rgba(96,165,250,0.35);
-      border-radius: 10px; padding: 10px; margin-bottom: 10px; line-height: 1.6;
+    header,
+    section,
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
     }
-    .muted { color: #93c5fd; font-size: 11px; }
-    button {
-      width: 100%; padding: 8px; border-radius: 8px; border: none;
-      background: #4d6bfe; color: #fff; font-weight: 600; cursor: pointer;
+    header {
+      font-size: 16px;
+      font-weight: bold;
+    }
+    button,
+    select {
+      border: 1px solid #395470;
+      background: #172f49;
+      color: inherit;
+      padding: 6px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #225078;
+    }
+    article,
+    section {
+      background: #112941;
+      padding: 16px;
+      border-radius: 18px;
+      margin: 14px 0;
+    }
+    section {
+      background: linear-gradient(125deg, #17446a, #103048);
+    }
+    #ring {
+      flex: none;
+      width: 110px;
+      height: 110px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: conic-gradient(#5fe6cb var(--progress), #325672 0);
+    }
+    #ring div {
+      width: 94px;
+      height: 94px;
+      border-radius: 50%;
+      background: #112e49;
+      text-align: center;
+      display: grid;
+      align-content: center;
+    }
+    strong {
+      font-size: 25px;
+    }
+    small,
+    footer,
+    #detail {
+      color: #b8cfe6;
+      font-size: 12px;
+    }
+    #status {
+      color: #76ecd9;
+      overflow-wrap: anywhere;
+      max-height: 65px;
+      overflow: auto;
+      margin-top: 12px;
+    }
+    #bars {
+      display: flex;
+      gap: 4px;
+      margin: 14px 0 8px;
+    }
+    #bars button {
+      flex: 1;
+      background: transparent;
+      border: 0;
+      padding: 4px;
+      color: #c6daef;
+    }
+    #bars button[aria-pressed='true'] {
+      background: #23435d;
+      color: white;
+    }
+    i {
+      height: 78px;
+      display: flex;
+      align-items: end;
+      justify-content: center;
+      margin-bottom: 6px;
+    }
+    em {
+      background: #77afff;
+      width: 18px;
+      border-radius: 5px;
+    }
+    button[aria-pressed='true'] em {
+      background: #5fe6cb;
+    }
+    footer {
+      margin-top: 10px;
     }
   </style>
-</head>
-<body>
-  <div class="head">🐋 大肥鱼专注守护</div>
-  <div class="card" id="status">正在连接本地守护...</div>
-  <button id="refresh">刷新状态</button>
-  <div class="muted" style="margin-top:8px;">双击桌面大肥鱼或在 DeepSeek Harness 中即可开启专注与审理待放行请求。</div>
+  <header>
+    <img src="icons/icon-48.png" width="32" alt="" />大肥鱼 · 专注控制台<button
+      id="refresh"
+    >
+      刷新
+    </button>
+  </header>
+  <div id="status" role="status">正在连接本地守护…</div>
+  <main hidden>
+    <section>
+      <div id="ring">
+        <div><strong id="percent"></strong><small>今日进度</small></div>
+      </div>
+      <div>
+        <strong id="time"></strong> 分钟 <span id="rounds"></span>
+        <p>
+          每日目标
+          <select aria-label="每日目标（分钟）" id="goal"></select>
+        </p>
+        <small id="left"></small>
+      </div>
+    </section>
+    <article>
+      <div class="row"><b>近 7 天</b><small id="total"></small></div>
+      <div id="bars"></div>
+      <div id="detail" aria-live="polite"></div>
+    </article>
+    <div class="row"><b id="pending"></b><span id="purify"></span></div>
+    <footer id="tip"></footer>
+  </main>
+  <footer>双击桌面大肥鱼开启专注或审理放行请求。</footer>
   <script src="popup.js"></script>
-</body>
 </html>
