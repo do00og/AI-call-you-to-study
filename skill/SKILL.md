@@ -22,10 +22,19 @@ description: 控制大肥鱼（DeepSeek Chan）桌面宠物与专注守护伴侣
   ```bash
   node "{{WHALE_ROOT}}/src/whale-cli.mjs" report
   ```
+常用科目默认为空，可直接用任意任务名开始专注，无需先保存。只在用户要求时保存或修改常用科目。同名保存会更新关键词，省略关键词时保留原值。改名和移除不会重写正在进行的任务或历史记录。
+
+```bash
+node "{{WHALE_ROOT}}/src/whale-cli.mjs" subjects list
+node "{{WHALE_ROOT}}/src/whale-cli.mjs" subjects save "阅读" "精读,泛读"
+node "{{WHALE_ROOT}}/src/whale-cli.mjs" subjects rename "阅读" "每日阅读"
+node "{{WHALE_ROOT}}/src/whale-cli.mjs" subjects delete "每日阅读"
+```
+
 - **开启一轮专注模式（默认 50 分钟，纸笔刷题可加 `--paper`）**：
   ```bash
   node "{{WHALE_ROOT}}/src/whale-cli.mjs" start "科目名称" 50
-  node "{{WHALE_ROOT}}/src/whale-cli.mjs" start "微机原理" 50 --paper
+  node "{{WHALE_ROOT}}/src/whale-cli.mjs" start "自选任务" 50 --paper
   ```
 - **开关纸笔模式（暂停电脑空闲误报）**：
   ```bash

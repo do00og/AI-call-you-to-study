@@ -1,4 +1,5 @@
 import { permitted } from '../shared/local-auth.mjs';
+import { editSubjects } from '../shared/subjects.mjs';
 import { studyReport } from '../shared/report.mjs';
 import {
   startSession,
@@ -129,6 +130,7 @@ export function evaluateFromExtension(store, payload) {
           tags: Array.isArray(payload.tags) ? payload.tags : [],
           description,
           focusSubject: s.focus.subject,
+          subjects: s.rules.subjects,
           whitelistUploaders: s.rules.whitelistUploaders,
           whitelistDomains: s.rules.whitelistDomains,
           tempPasses: s.tempPasses
@@ -237,9 +239,15 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
 
     if (req.method === 'POST' && route === '/ctrl/preferences') {
       if (req.headers.origin) return sendJson(res, 403, { ok: false });
-      const { action, value } = await readJsonBody(req);
+      const { action, value, extra } = await readJsonBody(req);
       let message = '设置已保存';
-      if ((action === 'clear' || action === 'retry') && value === 'confirm') {
+      if (['subject-save', 'subject-rename', 'subject-delete'].includes(action)) {
+        let subjects;
+        try { subjects = editSubjects(store.getState().rules.subjects, action, value, extra); }
+        catch (err) { return sendJson(res, 400, { ok: false, error: err.message }); }
+        store.mutate(s => { s.rules.subjects = subjects; }, { urgent: true });
+        message = '常用科目已更新';
+      } else if ((action === 'clear' || action === 'retry') && value === 'confirm') {
         const failures = snapshots.clear(store, action === 'retry');
         message = failures ? '有 ' + failures + ' 张快照未能清除，请检查文件权限并执行 snapshots retry。' : action === 'retry' ? '已完成失败项重试' : '已清理快照索引和可删除的快照';
       } else {
@@ -328,7 +336,7 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
 
     if (req.method === 'POST' && route === '/ctrl/start-focus') {
       const body = await readJsonBody(req);
-      const subject = String(body.subject || '自主学习').trim();
+      const subject = String(body.subject || '').trim() || '自主学习';
       const duration = Math.min(240, Math.max(10, Number(body.duration_minutes) || 50));
       const now = Date.now();
       const state = store.mutate((s) => startSession(s, body, now), { urgent: true });

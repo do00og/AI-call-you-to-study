@@ -93,6 +93,7 @@ export function createDefaultState() {
       lastIdleCheckAt: 0
     },
     rules: {
+      subjects: [],
       supervision: "normal",
       snapshotsEnabled: false,
       snapshotsPaused: false,
@@ -507,7 +508,7 @@ export function recordActivityFootprint(state, label, dtSec, now = Date.now()) {
 
 export function startSession(s, args, now = Date.now()) {
   const duration = Math.min(240, Math.max(10, Number(args.duration_minutes) || 50));
-  const subject = String(args.subject || '自主学习').trim();
+  const subject = String(args.subject || '').trim() || '自主学习';
   const paperMode = typeof args.paper_mode === 'boolean' ? args.paper_mode : s.focus.paperMode;
   s.focus = {
     ...createDefaultState().focus, active: true, subject, paperMode,

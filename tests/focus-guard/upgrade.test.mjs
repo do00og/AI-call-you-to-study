@@ -185,7 +185,7 @@ test('B 站游戏分区内的学习白噪音/环境音自动放行，但游戏�
     url: 'https://www.bilibili.com/video/BV1outerwilds',
     title: '《星际拓荒Outer Wilds》白噪音/环境音：篝火声| 风雨声| 雷声| 鸟鸣声| 乐器声',
     zone: '游戏轻剪辑',
-    focusSubject: '机械制造基础'
+    focusSubject: '自选科目'
   });
   assert.equal(ambient.decision, 'allow');
 
@@ -193,7 +193,7 @@ test('B 站游戏分区内的学习白噪音/环境音自动放行，但游戏�
     url: 'https://www.bilibili.com/video/BV1gameplay01',
     title: '《星际拓荒Outer Wilds》实况解说 雨声环境音太棒了',
     zone: '单机游戏',
-    focusSubject: '机械制造基础'
+    focusSubject: '自选科目'
   });
   assert.equal(gameplay.decision, 'block');
 });

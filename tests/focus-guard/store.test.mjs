@@ -50,7 +50,7 @@ test('FocusStore urgent=true 立即异步落盘且并发 flush 串行无损', as
 
     store.mutate((s) => {
       s.focus.active = true;
-      s.focus.subject = '控制原理';
+      s.focus.subject = '自选科目';
     }, { urgent: true });
 
     store.mutate((s) => {
@@ -60,7 +60,7 @@ test('FocusStore urgent=true 立即异步落盘且并发 flush 串行无损', as
     await store.flush();
     const disk = new FocusStore(dir).read();
     assert.equal(disk.focus.active, true);
-    assert.equal(disk.focus.subject, '控制原理');
+    assert.equal(disk.focus.subject, '自选科目');
     assert.ok(disk.rules.whitelistDomains.includes('docs.ros.org'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

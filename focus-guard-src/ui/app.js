@@ -4,16 +4,6 @@ import {
   applyHostStyleVariables
 } from '@modelcontextprotocol/ext-apps';
 
-const SUBJECT_PRESETS = [
-  '微机原理',
-  '电路原理',
-  '控制原理',
-  '流体力学与传热学',
-  '机械设计',
-  '机械制造基础',
-  'RoboMaster'
-];
-
 const MOOD_INFO = {
   happy: { emoji: '🐱✨', label: '猫猫开心陪伴中', desc: '耳朵软软晃着，陪你一步一步稳稳推进～' },
   proud: { emoji: '🌟😺', label: '猫猫超骄傲夸夸', desc: '今天已经顺利完成专注轮次啦，给你大大的赞！' },
@@ -22,7 +12,9 @@ const MOOD_INFO = {
 };
 
 let currentState = null;
-let selectedSubject = '微机原理';
+let selectedSubject = '';
+let editingSubject = '';
+let keywords = '';
 let selectedMinutes = 50;
 const drafts = {};
 let confirmClear = false;
@@ -153,7 +145,7 @@ function render() {
   const focusMin = Math.round((today.focusSeconds || 0) / 60);
   const distMin = Math.round((today.distractionSeconds || 0) / 60);
 
-  const subjectChips = SUBJECT_PRESETS.map(
+  const subjectChips = (rules.subjects || []).map(item => item.name).map(
     (sub) => `<button class="chip ${selectedSubject === sub ? 'active' : ''}" data-action="pick-subject" data-value="${escapeHtml(sub)}">${escapeHtml(sub)}</button>`
   ).join('');
 
@@ -293,6 +285,11 @@ function render() {
                   <option value="90" ${selectedMinutes === 90 ? 'selected' : ''}>90 分钟</option>
                 </select>
               </div>
+              <input class="input mt-sm" id="subject-words" maxlength="1000" value="${escapeHtml(keywords)}" placeholder="可选关键词，用逗号分隔" />
+              <div class="row gap-sm mt-xs wrap-row">
+                <button class="btn ghost sm" data-action="subject-save">保存为常用科目</button>
+                ${editingSubject ? '<button class="btn ghost sm" data-action="subject-rename">改名</button><button class="btn ghost sm" data-action="subject-delete">移除所选科目</button>' : ''}
+              </div>
               <div class="checks mt-sm">
                 <label class="check"><input id="chk-phone" type="checkbox" ${drafts.phone !== false ? "checked" : ""} /> 手机已插线托管或放到够不着的地方</label>
                 <label class="check"><input id="chk-paper" type="checkbox" ${(drafts.paper ?? focus.paperMode) ? "checked" : ""} /> 纸笔做题模式（看教材算题不误报空闲）</label>
@@ -369,10 +366,25 @@ function bindEvents(root) {
         const value = act === 'exclude' ? document.getElementById('exclude').value : el.dataset.value;
         await callTool('app_preferences', { action: act, value });
       } else if (act === 'pick-subject') {
-        selectedSubject = el.getAttribute('data-value') || '微机原理';
+        selectedSubject = editingSubject = el.dataset.value;
+        keywords = currentState.rules.subjects.find(item => item.name === selectedSubject)?.keywords.join(', ') || '';
         render();
+      } else if (act.startsWith('subject-')) {
+        const name = selectedSubject.trim();
+        const value = act === 'subject-save' ? name : editingSubject;
+        const extra = act === 'subject-rename' ? name : keywords;
+        if (!value || (!name && act !== 'subject-delete')) return setFeedback('请填写科目名称');
+        if (act === 'subject-rename' && currentState.rules.subjects.some(s => s.name === name)) {
+          return setFeedback('请输入未使用的新名称');
+        }
+        const result = await callTool('app_preferences', { action: act, value, extra });
+        if (result?.structuredContent) {
+          selectedSubject = editingSubject = act === 'subject-delete' ? '' : name;
+          keywords = currentState.rules.subjects.find(item => item.name === selectedSubject)?.keywords.join(', ') || '';
+          render();
+        }
       } else if (act === 'start-focus') {
-        const sub = document.getElementById('custom-subject')?.value?.trim() || selectedSubject;
+        const sub = document.getElementById('custom-subject')?.value?.trim() || '自主学习';
         const dur = Number(document.getElementById('duration-select')?.value || selectedMinutes);
         const phoneIso = Boolean(document.getElementById('chk-phone')?.checked);
         const paper = Boolean(document.getElementById('chk-paper')?.checked);
@@ -449,6 +461,7 @@ function bindEvents(root) {
   for (const input of root.querySelectorAll('input, select')) {
     input.oninput = () => {
       if (input.id === 'custom-subject') selectedSubject = input.value;
+      if (input.id === 'subject-words') keywords = input.value;
       if (input.id === 'duration-select') selectedMinutes = Number(input.value);
       if (input.id === 'chk-phone') drafts.phone = input.checked;
       if (input.id === 'chk-paper') drafts.paper = input.checked;

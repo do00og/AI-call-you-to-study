@@ -103,6 +103,7 @@ function formatSnapshotFromState(state) {
       mood: computeMood(state)
     },
     rules: {
+      subjects: state.rules.subjects || [],
       supervision: state.rules.supervision || 'normal',
       snapshotsEnabled: state.rules.snapshotsEnabled === true,
       snapshotsPaused: state.rules.snapshotsPaused === true,
@@ -205,8 +206,9 @@ const TOOLS = [
     name: 'app_preferences',
     description: '从守护面板调整监督、截图或使用学习奖励。',
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['mode', 'capture', 'exclude', 'clear', 'retry', 'reward'] },
-      value: { type: 'string', maxLength: 2000 }
+      action: { type: 'string', enum: ['subject-save', 'subject-rename', 'subject-delete', 'mode', 'capture', 'exclude', 'clear', 'retry', 'reward'] },
+      value: { type: 'string', maxLength: 2000 },
+      extra: { type: 'string', maxLength: 1000 }
     }, required: ['action', 'value'], additionalProperties: false },
     _meta: APP_ONLY_META
   },
@@ -228,7 +230,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        subject: { type: 'string', description: '当前学习或工作科目，例如：微机原理、电路原理、控制原理、流体力学与传热学、机械设计、机械制造基础、RoboMaster' },
+        subject: { type: 'string', description: '用户自定义的科目或任务名称' },
         duration_minutes: { type: 'number', description: '专注时长（分钟），默认 50，范围 10~240' },
         goal_note: { type: 'string', description: '本轮具体小目标，例如：刷完第 2 章习题' },
         paper_mode: { type: 'boolean', description: '是否开启纸笔模式（桌上看书算题时暂停电脑空闲点名误报）' },

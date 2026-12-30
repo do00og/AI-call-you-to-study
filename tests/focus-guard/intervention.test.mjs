@@ -19,7 +19,7 @@ test('游戏进程干预先执行后记账：关闭失败时绝不谎报 game_bl
     const now = Date.now();
     store.mutate((s) => {
       s.focus.active = true;
-      s.focus.subject = '微机原理';
+      s.focus.subject = '自选任务';
       s.focus.gameWarned = 'yuanshen.exe';
       s.focus.strikeLevel = 1; // 下一次命中将触发强杀
     });
@@ -75,7 +75,7 @@ test('ADB 手机干预按真实执行结果记账', async () => {
     const now = Date.now();
     store.mutate((s) => {
       s.focus.active = true;
-      s.focus.subject = '电路原理';
+      s.focus.subject = '自选科目';
     });
 
     const plan = planFocusInterventions(store.getState(), {

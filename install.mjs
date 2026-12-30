@@ -113,7 +113,7 @@ function printNextSteps() {
   console.log(`     打开 chrome://extensions 或 edge://extensions -> 开启「开发者模式」->「加载解压缩的扩展」-> 选择：\n     ${extDir}`);
   console.log('\n常用 CLI 示例：');
   console.log('  npm run cli -- status');
-  console.log('  npm run cli -- start "机械制造基础" 50');
+  console.log('  npm run cli -- start "自选科目" 50');
   console.log('  npm run cli -- report');
   console.log('  npm run cli -- mode normal   # 支持 normal / strict / companion');
 }

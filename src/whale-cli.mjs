@@ -2,6 +2,7 @@
 /**
  * 大肥鱼专注守护与桌宠统一 CLI（v1.2.0，供 DeepSeek Harness Skill 或终端直接调用）
  * 用法：
+ *   node src/whale-cli.mjs subjects [list|save|rename|delete] [科目] [关键词或新名称]
  *   node src/whale-cli.mjs status
  *   node src/whale-cli.mjs report
  *   node src/whale-cli.mjs start <科目> [分钟] [--paper]
@@ -31,7 +32,7 @@ async function req(url, method = 'GET', body = null) {
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(5000)
   });
-  if (!res.ok) throw Error('请求失败 HTTP ' + res.status);
+  if (!res.ok) throw Error((await res.json().catch(() => null))?.error || '请求失败 HTTP ' + res.status);
   const text = await res.text();
   try {
     return JSON.parse(text);
@@ -66,6 +67,17 @@ async function main() {
     if (!body) throw Error('snapshots on | off | pause | exclude <apps> | clear --confirm | retry');
     const result = await req(GUARD + '/ctrl/preferences', 'POST', body);
     console.log(result.message);
+    return;
+  }
+
+  if (cmd === 'subjects') {
+    const [op = 'list', value, ...args] = rest;
+    if (!['list', 'save', 'rename', 'delete'].includes(op)) throw Error('用法：subjects list | save | rename | delete');
+    const result = op === 'list' ? await req(GUARD + '/status') :
+      await req(GUARD + '/ctrl/preferences', 'POST', {
+        action: 'subject-' + op, value, extra: args.length ? args.join(' ') : undefined
+      });
+    console.log(JSON.stringify(result.state.rules.subjects, null, 2));
     return;
   }
 

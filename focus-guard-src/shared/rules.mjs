@@ -26,17 +26,6 @@ export function getOfflineShieldHashSet() {
   return offlineShieldCache.set;
 }
 
-// 学科专属白名单词库（结合用户的 6 门期末复习科目 + RoboMaster 备赛）
-export const SUBJECT_KEYWORDS = {
-  '微机原理': ['微机原理', '8086', '汇编', '寄存器', '寻址', '中断', '8255', '8253', '8259', '接口技术', '总线', '存储器', '微处理器', 'asm'],
-  '电路原理': ['电路原理', '基尔霍夫', '戴维南', '诺顿', '节点电压', '回路电流', '动态电路', '三要素', '相量', '正弦稳态', '拉普拉斯', '二端口', '运放', 'rlc'],
-  '控制原理': ['控制原理', '自动控制', '自控', '波特图', 'bode', '根轨迹', '奈奎斯特', '传递函数', '劳斯判据', 'pid', '稳态误差', '频域', '状态空间', '现代控制'],
-  '流体力学与传热学': ['流体力学', '传热学', '伯努利', '雷诺数', '边界层', '纳维斯托克斯', '导热', '对流', '辐射', '黑度', '换热器', '努塞尔', '沸腾', '凝结', '水击'],
-  '机械设计': ['机械设计', '齿轮', '轴承', '带传动', '链传动', '蜗杆', '螺纹', '螺栓', '键连接', '轴系', '疲劳强度', '接触强度', '弯曲强度', '受力分析'],
-  '机械制造基础': ['机械制造', '公差', '配合', '基孔制', '基轴制', '切削', '刀具', '工艺路线', '夹具', '定位', '铸造', '锻造', '焊接', '热处理', '数控', 'cnc'],
-  'RoboMaster': ['robomaster', 'rm', 'ros', 'ros2', 'opencv', 'tensorrt', 'yolo', 'pnp', '卡尔曼', 'ekf', '自瞄', '反陀螺', '弹道', '云台', '轮腿', '无人机', 'ppo', '强化学习', 'mlp', 'npu', 'c++', 'cmake', 'slam', 'linux']
-};
-
 export const GENERAL_STUDY_KEYWORDS = [
   '精讲', '网课', '期末', '复习', '考研', '习题', '真题', '推导', '原理', '教程',
   '课程', '讲座', '实验', '论文', '算法', '编程', '数学', '高数', '线代', '概率论',
@@ -278,6 +267,7 @@ export function evaluateBilibiliPage({
   tags = [],
   description = '',
   focusSubject = '',
+  subjects = [],
   whitelistUploaders = [],
   whitelistDomains = [],
   tempPasses = []
@@ -350,9 +340,10 @@ export function evaluateBilibiliPage({
 
   const haystack = `${title} ${zone} ${(tags || []).join(' ')} ${description}`.toLowerCase();
 
-  // 构造当前学科关键词集合
-  const subjectKey = Object.keys(SUBJECT_KEYWORDS).find((k) => focusSubject && (focusSubject.includes(k) || k.includes(focusSubject)));
-  const subjectWords = subjectKey ? SUBJECT_KEYWORDS[subjectKey] : Object.values(SUBJECT_KEYWORDS).flat();
+  // 只使用当前科目及其关键词，不混入其他科目的词库。
+  const subjectKey = focusSubject.trim();
+  const current = subjects.find(item => item.name === subjectKey);
+  const subjectWords = new Set([subjectKey, ...(current?.keywords || [])].filter(Boolean));
 
   let studyScore = 0;
   let entertainmentScore = 0;

@@ -40,7 +40,7 @@ test('FocusGuardDaemon 单一写入者并发控制请求无 Lost Update', async 
       }).then((r) => r.json());
 
     await Promise.all([
-      post('/ctrl/start-focus', { subject: '机械设计', duration_minutes: 45 }),
+      post('/ctrl/start-focus', { subject: '自选科目', duration_minutes: 45 }),
       post('/ctrl/manage-rules', { action: 'add_whitelist_domain', value: 'docs.ros.org' }),
       post('/ctrl/manage-rules', { action: 'add_whitelist_uploader', value: '3Blue1Brown' }),
       post('/ctrl/toggle-paper-mode', { enabled: true }),
@@ -52,7 +52,7 @@ test('FocusGuardDaemon 单一写入者并发控制请求无 Lost Update', async 
     const statusRes = await fetch(`${base}/status`, {headers:{authorization: "Bearer " + daemon.keys.token}}).then((r) => r.json());
     assert.equal(statusRes.ok, true);
     assert.equal(statusRes.state.focus.active, true);
-    assert.equal(statusRes.state.focus.subject, '机械设计');
+    assert.equal(statusRes.state.focus.subject, '自选科目');
     assert.equal(statusRes.state.focus.paperMode, true);
     assert.ok(statusRes.state.rules.whitelistDomains.includes('docs.ros.org'));
     assert.ok(statusRes.state.rules.whitelistUploaders.includes('3Blue1Brown'));
@@ -60,7 +60,7 @@ test('FocusGuardDaemon 单一写入者并发控制请求无 Lost Update', async 
 
     // 验证磁盘 state.json 也完整保存了所有并发修改
     const diskState = new FocusStore(dir).read();
-    assert.equal(diskState.focus.subject, '机械设计');
+    assert.equal(diskState.focus.subject, '自选科目');
     assert.ok(diskState.rules.whitelistDomains.includes('docs.ros.org'));
     assert.ok(diskState.rules.whitelistUploaders.includes('3Blue1Brown'));
   } finally {

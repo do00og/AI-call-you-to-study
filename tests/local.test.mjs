@@ -39,6 +39,13 @@ test('控制和状态要求进程令牌，扩展仅能调用指定接口，CLI �
     assert.equal(guard.store.getState().focus.active,false);
     assert.equal((await post('/ext/heartbeat',ext)).status,200);
     assert.equal((await post('/ext/heartbeat',{...ext,authorization:''})).status,403);
+    assert.deepEqual(JSON.parse(await cli('subjects','list')), []);
+    await cli('subjects','save','阅读','精读，泛读,精读');
+    await cli('subjects','rename','阅读','每日阅读');
+    assert.deepEqual(JSON.parse(await cli('subjects','list')), [{name:'每日阅读',keywords:['精读','泛读']}]);
+    await cli('start','每日阅读','25');
+    const verdict = guard.evaluateFromExtension({url:'https://www.bilibili.com/video/BV1reading',title:'精读'});
+    assert.equal(verdict.decision,'allow');
     await cli('mode','companion');
     await cli('rules','add_whitelist_domain','docs.example.org');
     assert.equal(guard.store.getState().rules.supervision,'companion');
@@ -50,6 +57,10 @@ test('控制和状态要求进程令牌，扩展仅能调用指定接口，CLI �
     assert.notEqual(guard.keys.token, auth.authorization.slice(7));
     assert.equal((await fetch(base+'/status',{headers:auth})).status,403);
     assert.equal(JSON.parse(await cli('report')).level,1);
+    assert.equal(JSON.parse(await cli('subjects','list'))[0].name,'每日阅读');
+    assert.deepEqual(JSON.parse(await cli('subjects','delete','每日阅读')),[]);
+    assert.equal(guard.store.getState().focus.subject,'每日阅读');
+    assert.equal(guard.evaluateFromExtension({url:'https://www.bilibili.com/video/BV1reading',title:'精读'}).decision,'pending_review');
   } finally { await guard.stop(); }
 });
 

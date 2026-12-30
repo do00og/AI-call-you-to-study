@@ -81,6 +81,16 @@ npm start
 打开 `edge://extensions` 或 `chrome://extensions` -> 开启右上角「开发者模式」-> 点击「加载解压缩的扩展」-> 选择本仓库的 `extension/` 目录即可。
 
 ### 3. CLI / DeepSeek Harness 控制命令
+
+常用科目默认为空，可直接用任意任务名开始专注，无需先保存。只在用户要求时保存或修改常用科目。同名保存会更新关键词，省略关键词时保留原值。改名和移除不会重写正在进行的任务或历史记录。
+
+```bash
+npm run cli -- subjects list
+npm run cli -- subjects save "阅读" "精读,泛读"
+npm run cli -- subjects rename "阅读" "每日阅读"
+npm run cli -- subjects delete "每日阅读"
+```
+
 ```bash
 # 查看实时专注状态与大肥鱼状态
 npm run cli -- status
@@ -89,8 +99,8 @@ npm run cli -- status
 npm run cli -- report
 
 # 开启 50 分钟专注（纸笔刷题可加 --paper）
-npm run cli -- start "机械制造基础" 50
-npm run cli -- start "微机原理" 50 --paper
+npm run cli -- start "自选科目" 50
+npm run cli -- start "自选任务" 50 --paper
 
 # 切换三档监督模式：normal / strict / companion
 npm run cli -- mode normal

@@ -40,7 +40,7 @@ test('GuardCompanion 台词不连续重复且微反应遵守 90 秒冷却', () =
 
   assert.equal(companion.tryMicroReaction('第一条微反应', 'happy'), true);
   assert.equal(companion.tryMicroReaction('冷却内第二条微反应', 'wink'), false);
-  assert.equal(cleanSeenTitle('机械制造基础第3章.pdf - Microsoft Edge'), '机械制造基础第3章.pdf');
+  assert.equal(cleanSeenTitle('自选科目第3章.pdf - Microsoft Edge'), '自选科目第3章.pdf');
 });
 
 test('runDeepSeekHarness 在未配置 API Key 时优雅返回免 Key 守护提示', async () => {
@@ -73,7 +73,7 @@ test('config.example.json 存在且 renderSkillMarkdown 正确替换安装路径
 test('createWhaleGuardDaemon 支持单端口闭环启动、开启专注、切换三档监督与报告输出', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-guard-test-'));
   const fakePlatform = {
-    pollActivity: async () => ({ processName: 'code.exe', title: '机械制造基础.md', idleSec: 0, pid: 100, hwnd: 200 }),
+    pollActivity: async () => ({ processName: 'code.exe', title: '自选科目.md', idleSec: 0, pid: 100, hwnd: 200 }),
     getCurrentMusic: async () => '',
     stopProcess: async () => true,
     captureSnapshot: async () => ({ ok: false }),
@@ -99,10 +99,10 @@ test('createWhaleGuardDaemon 支持单端口闭环启动、开启专注、切换
   const startRes = await fetch(`${base}/ctrl/start-focus`, {
     method: 'POST',
     headers: { authorization: 'Bearer ' + daemon.keys.token, 'content-type': 'application/json' },
-    body: JSON.stringify({ subject: '机械制造基础', duration_minutes: 50 })
+    body: JSON.stringify({ subject: '自选科目', duration_minutes: 50 })
   }).then((r) => r.json());
   assert.equal(startRes.ok, true);
-  assert.equal(startRes.subject, '机械制造基础');
+  assert.equal(startRes.subject, '自选科目');
 
   const modeRes = await fetch(`${base}/ctrl/preferences`, {
     method: 'POST',
