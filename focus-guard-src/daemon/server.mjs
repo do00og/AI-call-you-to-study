@@ -3,7 +3,7 @@ import http from 'node:http';
 import {
   DAEMON_PORT,
   FocusStore,
-  archiveCompletedSession,
+  completeSession,
   computeMood,
   ensureTodayBucket,
   recordActivityFootprint,
@@ -17,7 +17,7 @@ import { createPlatformAdapter } from './platform/index.mjs';
 import { AdbPhoneMonitor } from './adb.mjs';
 import {
   SENSITIVE_SNAPSHOT_REGEX,
-  applyFocusAccounting,
+  accountInterval,
   classifyPcActivity,
   computeElapsedSeconds,
   extractFootprintAndSafety,
@@ -173,6 +173,7 @@ export class FocusGuardDaemon {
         });
         classification.foregroundPid = pc.pid;
         s.live.pcCategory = classification.pcCategory;
+        s.live.watchingBiliVideo = watchingBiliVideo;
 
         // 3. 更新浏览器扩展心跳
         const extAlive =
@@ -223,12 +224,8 @@ export class FocusGuardDaemon {
         // 只统计与本轮有交集的采样区间，跨午夜时分别计入两天。
         const f = s.focus;
         const end = f.active ? Math.min(now, f.endsAt || now) : now;
-        const from = Math.max(previousTick || now - dtSec * 1000, now - 60_000, f.active ? f.startedAt || 0 : 0);
-        const seconds = Math.max(0, Math.round(end / 1000) - Math.round(from / 1000));
-        const midnight = new Date(end).setHours(0, 0, 0, 0);
-        const before = Math.min(seconds, Math.max(0, Math.round(midnight / 1000) - Math.round(from / 1000)));
-        if (before) applyFocusAccounting(s, { dtSec: before, classification, now: midnight - 1 });
-        applyFocusAccounting(s, { dtSec: seconds - before, classification, now: end });
+        const from = Math.max(previousTick || now - dtSec * 1000, now - 60_000);
+        const seconds = accountInterval(s, from, end, classification);
 
         const { footprintLabel, snapshotSafe } = extractFootprintAndSafety({
           proc,
@@ -246,13 +243,7 @@ export class FocusGuardDaemon {
 
         // 6. 结算本轮最后一段后再归档
         if (f.active && f.endsAt && now >= f.endsAt) {
-          archiveCompletedSession(s, end);
-          f.active = false;
-          f.strikeLevel = f.distractionCountInSession = 0;
-          s.live.adbWasConnectedInFocus = s.unlockFlow.active = false;
-          ensureTodayBucket(s, end).completedSessions += 1;
-          const summary = '「' + f.subject + '」本轮有效专注 ' + Math.round(f.focusedSec / 60) + ' 分钟。起来活动一下吧！';
-          recordRecentEvent(s, 'session_complete', summary, end);
+          const summary = completeSession(s, end);
           immediateNotice = { title: '本轮专注结束', message: summary, level: 'info' };
           urgentFlush = true;
         }

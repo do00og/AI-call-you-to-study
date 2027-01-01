@@ -23,11 +23,20 @@ const TOOLS_SPEC = [
         properties: {
           subject: { type: 'string', description: '专注科目或任务名' },
           duration_minutes: { type: 'number', description: '时长（分钟），默认 50' },
+          open_ended: { type: 'boolean', description: '用户要求不定时或自由专注时设为 true，忽略分钟数，手动结束' },
           goal_note: { type: 'string', description: '本轮小目标' },
           paper_mode: { type: 'boolean', description: '是否为纸笔做题模式（暂停电脑空闲误报）' }
         },
         required: ['subject']
       }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'finish_focus',
+      description: '仅当用户明确要求结束本轮自由专注时调用。计入正常完成，不能结束倒计时。',
+      parameters: { type: 'object', properties: {}, additionalProperties: false }
     }
   },
   {

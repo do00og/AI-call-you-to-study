@@ -1,6 +1,6 @@
 ---
 name: whale-focus-companion
-description: 控制大肥鱼（DeepSeek Chan）桌面宠物与专注守护伴侣（v1.2.0）：开启专注模式、切换三档监督模式、查看学习报告与实时状态、审理待放行网站/B站/手机请求、让桌面大肥鱼冒气泡说话、做动作或切换配色（harness / deepseek）。当用户说“开始专注”、“看住我”、“审一下这个网站”、“查今天学习报告”、“切换监督模式”、“让大肥鱼说句话”、“切换大肥鱼配色”时使用。
+description: 控制大肥鱼（DeepSeek Chan）桌面宠物与专注守护伴侣（v1.2.0）。支持倒计时、开始和手动结束自由专注、切换三档监督模式、查看学习报告与实时状态、审理待放行网站/B站/手机请求、让桌面大肥鱼冒气泡说话、做动作或切换配色（harness / deepseek）。当用户说“开始专注”、“不定时专注”、“结束这轮自由专注”、“看住我”、“审一下这个网站”、“查今天学习报告”、“切换监督模式”、“让大肥鱼说句话”、“切换大肥鱼配色”时使用。
 ---
 
 # 大肥鱼专注守护与桌面宠物（DeepSeek Harness 专版 v1.2.0）
@@ -41,6 +41,14 @@ node "{{WHALE_ROOT}}/src/whale-cli.mjs" subjects delete "每日阅读"
   ```bash
   node "{{WHALE_ROOT}}/src/whale-cli.mjs" start "科目名称" 50
   node "{{WHALE_ROOT}}/src/whale-cli.mjs" start "自选任务" 50 --paper
+  ```
+- **自由专注**。用户明确说“不定时”“正计时”“手动结束”或“自由专注”时，用 `--free` 代替分钟数，可加 `--paper`。已有专注时不要覆盖。
+  ```bash
+  node "{{WHALE_ROOT}}/src/whale-cli.mjs" start "阅读" --free
+  ```
+- **结束自由专注**。仅当用户明确要求结束当前这轮时执行。正常完成并按返回的有效时长汇报。倒计时仍须在控制台申请提前结束。
+  ```bash
+  node "{{WHALE_ROOT}}/src/whale-cli.mjs" finish
   ```
 - **开关纸笔模式（暂停电脑空闲误报）**：
   ```bash

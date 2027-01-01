@@ -139,6 +139,18 @@ export function applyFocusAccounting(state, { dtSec, classification, now = Date.
   return 'idle';
 }
 
+// 周期采样与手动结束共用同一段计时，避免跨午夜或最后不足一个采样周期时漏记。
+export function accountInterval(state, from, end, classification) {
+  const start = Math.max(from, state.daemon.accountedUntil || 0, end - 60_000,
+    state.focus.active ? state.focus.startedAt || 0 : 0);
+  const seconds = Math.max(0, Math.round(end / 1000) - Math.round(start / 1000));
+  const midnight = new Date(end).setHours(0, 0, 0, 0);
+  const before = Math.min(seconds, Math.max(0, Math.round(midnight / 1000) - Math.round(start / 1000)));
+  if (before) applyFocusAccounting(state, { dtSec: before, classification, now: midnight - 1 });
+  applyFocusAccounting(state, { dtSec: seconds - before, classification, now: end });
+  return seconds;
+}
+
 export function inferActivityState({ focusActive, paperMode, idleSec, proc, title, recentSwitches }) {
   if (idleSec >= 120) {
     return focusActive && paperMode

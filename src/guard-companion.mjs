@@ -211,6 +211,15 @@ export class GuardCompanion {
       t.adbForegroundLabel = nextAdbLabel;
       t.level = level;
 
+      if (focusActive) {
+        const detail = s.focus.openEnded
+          ? '自由专注 · 已用 ' + Math.max(0, Math.floor((Date.now() - s.focus.startedAt) / 60_000)) + ' 分钟'
+          : '剩 ' + Math.max(1, Math.ceil((s.focus.endsAt - Date.now()) / 60_000)) + ' 分钟';
+        this.session.setStatus({ kind: 'focus', text: '专注·' + subject, detail });
+      } else if (t.focusActive) {
+        this.session.setStatus(null);
+      }
+
       if (!t.initialized) {
         t.initialized = true;
         t.focusActive = focusActive;
@@ -218,18 +227,7 @@ export class GuardCompanion {
         t.shieldBlockedCount = shieldBlocked;
         t.escapeCount = escapes;
         for (const r of reviews) t.seenReviewIds.add(r.id);
-        if (focusActive) {
-          const leftMin = Math.max(1, Math.ceil((s.focus.endsAt - Date.now()) / 60_000));
-          this.session.setStatus({ kind: 'focus', text: `专注·${subject}`, detail: `剩 ${leftMin} 分钟` });
-        }
         return;
-      }
-
-      if (focusActive) {
-        const leftMin = Math.max(1, Math.ceil((s.focus.endsAt - Date.now()) / 60_000));
-        this.session.setStatus({ kind: 'focus', text: `专注·${subject}`, detail: `剩 ${leftMin} 分钟` });
-      } else if (t.focusActive) {
-        this.session.setStatus(null);
       }
 
       if (focusActive && !t.focusActive) {

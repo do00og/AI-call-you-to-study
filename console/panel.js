@@ -43,6 +43,13 @@ function fmtMMSS(totalSeconds) {
   return `${mm}:${ss}`;
 }
 
+function focusClock(focus) {
+  if (!focus.openEnded) return fmtMMSS(Math.ceil((focus.endsAt - Date.now()) / 1000));
+  const elapsed = Math.max(0, Math.floor((Date.now() - focus.startedAt) / 1000));
+  const hours = Math.floor(elapsed / 3600);
+  return (hours ? hours + ':' : '') + fmtMMSS(elapsed % 3600);
+}
+
 function escapeHtml(str) {
   return String(str || '')
     .replace(/&/g, '&amp;')
@@ -231,10 +238,13 @@ function render() {
           focus.active
             ? `<div class="timer-box">
                 <div class="timer-subject">当前目标：${escapeHtml(focus.subject)}${focus.paperMode ? ' · ✍️ 纸笔模式' : ''}</div>
-                <div class="timer-digits" id="timer-digits">${fmtMMSS(focus.remainingSeconds)}</div>
+                ${focus.openEnded ? '<div class="timer-subject">自由专注 · 已用时间</div>' : ''}
+                <div class="timer-digits" id="timer-digits">${focusClock(focus)}</div>
                 <div class="row gap-sm">
                   <button class="btn ghost sm" data-action="toggle-paper">${focus.paperMode ? '关闭纸笔模式' : '切换纸笔做题模式'}</button>
-                  <button class="btn danger-outline sm" data-action="begin-early-exit">申请提前结束（3分钟冷却）</button>
+                  ${focus.openEnded
+                    ? '<button class="btn primary sm" data-action="finish-focus">结束并记录</button>'
+                    : '<button class="btn danger-outline sm" data-action="begin-early-exit">申请提前结束（3分钟冷却）</button>'}
                 </div>
               </div>`
             : ''
@@ -278,7 +288,8 @@ function render() {
               <div class="chips">${subjectChips}</div>
               <div class="row gap-sm mt-sm">
                 <input id="custom-subject" class="input" value="${escapeHtml(selectedSubject)}" placeholder="自定义科目或任务..." />
-                <select id="duration-select" class="select">
+                <select id="duration-select" class="select" aria-label="专注时长">
+                  <option value="0" ${selectedMinutes === 0 ? 'selected' : ''}>自由专注（手动结束）</option>
                   <option value="25" ${selectedMinutes === 25 ? 'selected' : ''}>25 分钟</option>
                   <option value="50" ${selectedMinutes === 50 ? 'selected' : ''}>50 分钟</option>
                   <option value="90" ${selectedMinutes === 90 ? 'selected' : ''}>90 分钟</option>
@@ -419,10 +430,15 @@ function bindEvents(root) {
         selectedMinutes = dur;
         await callTool('start_focus', {
           subject: sub,
-          duration_minutes: dur,
+          ...(dur === 0 ? { open_ended: true } : { duration_minutes: dur }),
           phone_isolated: phoneIso,
           paper_mode: paper,
         });
+      } else if (act === 'finish-focus') {
+        if (busy) return;
+        el.disabled = true;
+        el.textContent = '正在记录…';
+        await callTool('finish_focus', { started_at: currentState.focus.startedAt });
       } else if (act === 'toggle-paper') {
         await callTool('toggle_paper_mode', {
           enabled: !currentState?.focus?.paperMode,
@@ -678,8 +694,5 @@ refresh();
 setInterval(refresh, 5000);
 setInterval(() => {
   const timer = document.getElementById('timer-digits');
-  if (timer && currentState)
-    timer.textContent = fmtMMSS(
-      Math.ceil((currentState.focus.endsAt - Date.now()) / 1000),
-    );
+  if (timer && currentState) timer.textContent = focusClock(currentState.focus);
 }, 1000);

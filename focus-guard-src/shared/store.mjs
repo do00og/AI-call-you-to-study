@@ -44,6 +44,7 @@ export function createDefaultState() {
       goalNote: '',
       startedAt: null,
       endsAt: null,
+      openEnded: false,
       durationMinutes: 50,
       paperMode: false,
       phoneIsolated: false,
@@ -507,21 +508,40 @@ export function recordActivityFootprint(state, label, dtSec, now = Date.now()) {
 }
 
 export function startSession(s, args, now = Date.now()) {
-  const duration = Math.min(240, Math.max(10, Number(args.duration_minutes) || 50));
+  if (s.focus.active) throw new Error('已有专注进行中，请先结束当前这轮。');
+  const openEnded = args.open_ended === true;
+  const duration = openEnded ? null : Math.min(240, Math.max(10, Number(args.duration_minutes) || 50));
   const subject = String(args.subject || '').trim() || '自主学习';
   const paperMode = typeof args.paper_mode === 'boolean' ? args.paper_mode : s.focus.paperMode;
   s.focus = {
     ...createDefaultState().focus, active: true, subject, paperMode,
     phoneIsolated: Boolean(args.phone_isolated),
     goalNote: String(args.goal_note || '').trim().slice(0, 120),
-    durationMinutes: duration, startedAt: now, endsAt: now + duration * 60_000
+    openEnded, durationMinutes: duration, startedAt: now, endsAt: openEnded ? null : now + duration * 60_000
   };
   s.live.adbWasConnectedInFocus = Boolean(s.live.adbConnected);
   s.live.continuousFocusSeconds = 0;
   s.unlockFlow.active = false;
-  recordRecentEvent(s, 'session_start', '开始专注「' + subject + '」' + duration + ' 分钟' + (paperMode ? '（纸笔模式）' : ''), now);
+  const timing = openEnded ? '（自由专注，手动结束）' : duration + ' 分钟';
+  recordRecentEvent(s, 'session_start', '开始专注「' + subject + '」' + timing + (paperMode ? '（纸笔模式）' : ''), now);
   s.live.mood = computeMood(s);
   return s;
+}
+
+export function completeSession(s, end) {
+  const f = s.focus;
+  if (!f.active) throw new Error('当前没有进行中的专注。');
+  archiveCompletedSession(s, end);
+  f.active = false;
+  f.strikeLevel = f.distractionCountInSession = 0;
+  s.live.adbWasConnectedInFocus = false;
+  if (s.unlockFlow.purpose === 'early_exit') s.unlockFlow.active = false;
+  ensureTodayBucket(s, end).completedSessions += 1;
+  const duration = Math.floor(f.focusedSec / 60) + ' 分 ' + (f.focusedSec % 60) + ' 秒';
+  const summary = '「' + f.subject + '」本轮有效专注 ' + duration + '。起来活动一下吧！';
+  recordRecentEvent(s, 'session_complete', summary, end);
+  s.live.mood = computeMood(s);
+  return summary;
 }
 
 export function archiveCompletedSession(state, endedAt = Date.now(), completed = true) {
@@ -540,7 +560,8 @@ export function archiveCompletedSession(state, endedAt = Date.now(), completed =
     startedTime: state.focus.startedAt ? new Date(state.focus.startedAt).toTimeString().slice(0, 5) : '',
     endedTime: new Date(endedAt).toTimeString().slice(0, 5),
     completed,
-    plannedSeconds: f.durationMinutes * 60,
+    openEnded: f.openEnded,
+    plannedSeconds: f.openEnded ? null : f.durationMinutes * 60,
     focusSeconds: f.focusedSec,
     distractionSeconds: f.distractedSec,
     awaySeconds: f.awaySec,

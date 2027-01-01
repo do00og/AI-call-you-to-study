@@ -5,7 +5,8 @@
  *   node src/whale-cli.mjs subjects [list|save|rename|delete] [科目] [关键词或新名称]
  *   node src/whale-cli.mjs status [--brief]
  *   node src/whale-cli.mjs report
- *   node src/whale-cli.mjs start <科目> [分钟] [--paper]
+ *   node src/whale-cli.mjs start <科目> [分钟 | --free] [--paper]
+ *   node src/whale-cli.mjs finish
  *   node src/whale-cli.mjs paper <on|off>
  *   node src/whale-cli.mjs mode <normal|strict|companion>
  *   node src/whale-cli.mjs pending
@@ -61,6 +62,7 @@ async function main() {
         petService: pet.ok ? 'online' : pet.reason,
         petWindow: pet.ok ? Boolean(pet.petConnected && pet.petInWindow) : null,
         focusActive: guard.ok ? Boolean(guard.state.focus.active) : null,
+        ...(guard.ok && guard.state.focus.active && guard.state.focus.openEnded ? { openEnded: true } : {}),
         extensionConnected: guard.ok ? Boolean(guard.state.live.extensionConnected) : null,
       }));
       return;
@@ -111,14 +113,19 @@ async function main() {
 
   if (cmd === 'start') {
     const paper_mode = rest.includes('--paper');
-    const args = rest.filter((a) => a !== '--paper');
+    const open_ended = rest.includes('--free');
+    const args = rest.filter((a) => a !== '--paper' && a !== '--free');
+    if (open_ended && args[1]) throw Error('自由专注无需指定分钟数。');
     const subject = args[0] || '自主学习';
-    const duration_minutes = Number(args[1]) || 50;
-    console.log(JSON.stringify(
-      await req(`${GUARD}/ctrl/start-focus`, 'POST', { subject, duration_minutes, paper_mode }),
-      null,
-      2
-    ));
+    const timing = open_ended ? { open_ended } : { duration_minutes: Number(args[1]) || 50 };
+    const result = await req(GUARD + '/ctrl/start-focus', 'POST', { subject, ...timing, paper_mode });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
+  if (cmd === 'finish') {
+    const { state } = await req(GUARD + '/status');
+    console.log(JSON.stringify(await req(GUARD + '/ctrl/finish-focus', 'POST', { started_at: state.focus.startedAt })));
     return;
   }
 

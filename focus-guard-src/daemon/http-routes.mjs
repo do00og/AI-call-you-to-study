@@ -3,6 +3,7 @@ import { editSubjects } from '../shared/subjects.mjs';
 import { dashboard, studyReport } from '../shared/report.mjs';
 import {
   startSession,
+  completeSession,
   archiveCompletedSession,
   COOLDOWN_SECONDS,
   computeMood,
@@ -20,6 +21,7 @@ import {
 } from '../shared/rules.mjs';
 import { pickUnlockChallenge, verifyChallengeAnswers } from '../shared/questions.mjs';
 import { activeReviews, enqueuePendingReview } from './intervention.mjs';
+import { accountInterval, classifyPcActivity } from './focus-accounting.mjs';
 
 export function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -359,11 +361,33 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
 
     if (req.method === 'POST' && route === '/ctrl/start-focus') {
       const body = await readJsonBody(req);
-      const subject = String(body.subject || '').trim() || '自主学习';
-      const duration = Math.min(240, Math.max(10, Number(body.duration_minutes) || 50));
+      if (store.getState().focus.active) {
+        return sendJson(res, 409, { ok: false, error: '已有专注进行中，请先结束当前这轮。' });
+      }
       const now = Date.now();
       const state = store.mutate((s) => startSession(s, body, now), { urgent: true });
+      const { subject, durationMinutes: duration } = state.focus;
       return sendJson(res, 200, { ok: true, subject, duration, state });
+    }
+
+    if (req.method === 'POST' && route === '/ctrl/finish-focus') {
+      const body = await readJsonBody(req);
+      const focus = store.getState().focus;
+      if (!focus.active || !focus.openEnded || focus.startedAt !== body.started_at) {
+        return sendJson(res, 409, { ok: false, error: '只能手动完成当前这轮自由专注，请确认专注状态。' });
+      }
+      const now = Date.now();
+      const message = store.mutate((s) => {
+        const classification = classifyPcActivity({
+          proc: s.live.pcProcessName, idleSec: s.live.pcIdleSeconds,
+          gameProcesses: s.rules.gameProcesses, focusActive: true,
+          paperMode: s.focus.paperMode, watchingBiliVideo: s.live.watchingBiliVideo
+        });
+        accountInterval(s, s.daemon.lastTickAt || focus.startedAt, now, classification);
+        s.daemon.accountedUntil = now;
+        return completeSession(s, now);
+      }, { urgent: true });
+      return sendJson(res, 200, { ok: true, message, focusSeconds: focus.focusedSec });
     }
 
     if (req.method === 'POST' && route === '/ctrl/toggle-paper-mode') {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createDefaultState, startSession, ensureTodayBucket, archiveCompletedSession, recordActivityFootprint } from '../../focus-guard-src/shared/store.mjs';
+import { createDefaultState, startSession, ensureTodayBucket, completeSession, recordActivityFootprint } from '../../focus-guard-src/shared/store.mjs';
 import { studyReport } from '../../focus-guard-src/shared/report.mjs';
 import { FocusGuardDaemon } from '../../focus-guard-src/daemon/server.mjs';
 import { planFocusInterventions, executeAndRecordInterventions } from '../../focus-guard-src/daemon/intervention.mjs';
@@ -14,21 +14,23 @@ const base = new Date(2026, 9, 10, 14).getTime();
 test('纸笔模式保留已有设置，显式 false 清除', () => {
   const s = createDefaultState();
   s.focus.paperMode = true;
-  startSession(s, {});
+  startSession(s, {}, base);
   assert.equal(s.focus.paperMode, true);
-  startSession(s, {paper_mode:false});
+  completeSession(s, s.focus.endsAt);
+  startSession(s, {paper_mode:false}, base + 3600000);
   assert.equal(s.focus.paperMode, false);
 });
 
 test('六分钟学习、四分钟离开只计六分钟，零有效时间不回退到计划时长', () => {
   const s = createDefaultState();
-  for (const study of [360, 0]) {
-    startSession(s, {duration_minutes:10}, base);
+  for (const [index, study] of [360, 0].entries()) {
+    const start = base + index * 600000;
+    startSession(s, {duration_minutes:10}, start);
     for (const [dtSec, isAway] of [[study,false],[600-study,true]]) {
-      applyFocusAccounting(s,{dtSec,classification:{isAway},now:base});
-      recordActivityFootprint(s,'private title',dtSec,base);
+      applyFocusAccounting(s,{dtSec,classification:{isAway},now:start});
+      recordActivityFootprint(s,'private title',dtSec,start);
     }
-    archiveCompletedSession(s,base+600000);
+    completeSession(s,s.focus.endsAt);
     const last = ensureTodayBucket(s,base).sessionHistory.at(-1);
     assert.equal(last.focusSeconds,study);
     assert.equal(last.awaySeconds,600-study);
@@ -68,9 +70,10 @@ test('汇总不含标题或截图，成长读取历史，推荐只参考近 28 �
   const today = ensureTodayBucket(s,base);
   today.snapshots.push({path:'private'});
   for (let i=0;i<3;i++) {
-    startSession(s,{duration_minutes:50,subject:'private'},base);
-    applyFocusAccounting(s,{dtSec:3000,classification:{},now:base});
-    archiveCompletedSession(s,base+3000000);
+    const start = base - (2-i)*86400000;
+    startSession(s,{duration_minutes:50,subject:'private'},start);
+    applyFocusAccounting(s,{dtSec:3000,classification:{},now:start});
+    completeSession(s,s.focus.endsAt);
   }
   const report = studyReport(s,base+3000000);
   assert.equal(report.minutes,90);
@@ -90,11 +93,110 @@ async function fixture(t) {
   const daemon = new FocusGuardDaemon(dir,{port:0,tickMs:0,platform,adb:{checkStatus:async()=>({connected:false})}});
   await daemon.start();
   t.after(async()=>{await daemon.stop();fs.rmSync(dir,{recursive:true,force:true});});
-  const post = (route,body) => fetch('http://127.0.0.1:'+daemon.port+'/ctrl/'+route,{
+  const request = (route,body) => fetch('http://127.0.0.1:'+daemon.port+'/ctrl/'+route,{
     method:'POST',headers:{authorization:'Bearer '+daemon.keys.token},body:JSON.stringify(body)
-  }).then(r=>r.json());
-  return {daemon,platform,state:daemon.store.getState(),post};
+  });
+  const post = (route,body) => request(route,body).then(r=>r.json());
+  return {daemon,platform,state:daemon.store.getState(),post,request};
 }
+
+test('自由专注跨午夜手动结束，补齐末段，不重复计时或参与时长推荐', async t => {
+  const {daemon,state,post} = await fixture(t);
+  const midnight = new Date(2026,9,11).getTime();
+  let now = midnight - 58000;
+  t.mock.method(Date, 'now', () => now);
+  daemon.lastTickWallAt = now;
+  const result = await post('start-focus', {open_ended:true,subject:'阅读'});
+  assert.equal(result.ok,true);
+  assert.equal(result.duration,null);
+  assert.equal(state.focus.endsAt,null);
+  assert.equal(state.focus.startedAt,now);
+  const started_at = now;
+  now = midnight + 1000;
+  await daemon.tick(now);
+  assert.equal(state.focus.focusedSec,59);
+  assert.equal(state.focus.active,true);
+  now += 2000;
+  const finished = await post('finish-focus',{started_at});
+  assert.equal(finished.focusSeconds,61);
+  assert.equal(state.focus.active,false);
+  await daemon.tick(now + 4000);
+  assert.equal(ensureTodayBucket(state,midnight-1).focusSeconds,58);
+  const day = ensureTodayBucket(state,midnight);
+  assert.equal(day.focusSeconds,3);
+  assert.equal(day.completedSessions,1);
+  assert.equal(day.sessionHistory.length,1);
+  const session = day.sessionHistory[0];
+  assert.equal(session.completed,true);
+  assert.equal(session.openEnded,true);
+  assert.equal(session.plannedSeconds,null);
+  assert.equal(session.focusSeconds,61);
+  assert.equal(session.endedAt,now);
+  const report = studyReport(state,now);
+  assert.equal(report.xp,1);
+  assert.equal(report.sampleSize,0);
+});
+
+test('自由专注拒绝重复开始、重复完成、过期请求和手动完成倒计时', async t => {
+  const {state,post,request} = await fixture(t);
+  let now = base;
+  t.mock.method(Date, 'now', () => now);
+  async function conflict(route,body) {
+    const response = await request(route,body);
+    assert.equal(response.status,409);
+    assert.equal((await response.json()).ok,false);
+  }
+  const free = {open_ended:true,subject:'阅读'};
+  await post('start-focus',free);
+  await conflict('start-focus',{subject:'新任务'});
+  assert.equal(state.focus.subject,'阅读');
+  now += 2000;
+  const first = {started_at:base};
+  assert.equal((await post('finish-focus',first)).ok,true);
+  await conflict('finish-focus',first);
+  await post('start-focus',free);
+  await conflict('finish-focus',first);
+  assert.equal(state.focus.active,true);
+  assert.equal(state.focus.startedAt,now);
+  assert.equal(ensureTodayBucket(state,now).completedSessions,1);
+  const second = {started_at:now};
+  now += 2000;
+  assert.equal((await post('finish-focus',second)).ok,true);
+  await post('start-focus',{duration_minutes:25});
+  await conflict('finish-focus',{started_at:now});
+  await conflict('start-focus',free);
+  assert.equal(state.focus.active,true);
+  assert.equal(state.focus.endsAt,now+25*60000);
+  assert.equal(ensureTodayBucket(state,now).sessionHistory.length,2);
+});
+
+test('自由专注末段从已记账时间起算，前台游戏和离开不计入有效专注', async t => {
+  const {daemon,state,post,platform} = await fixture(t);
+  let now = base;
+  t.mock.method(Date, 'now', () => now);
+  const game = {processName:'cs2.exe',idleSeconds:0};
+  state.rules.gameProcesses = [game.processName];
+  platform.pollActivity = async () => game;
+  daemon.lastTickWallAt = base;
+  state.daemon.lastTickAt = base;
+  state.daemon.accountedUntil = base+1000;
+  await post('start-focus',{open_ended:true});
+  state.live.pcProcessName = game.processName;
+  now += 3000;
+  await post('finish-focus',{started_at:base});
+  const day = ensureTodayBucket(state,now);
+  assert.equal(day.sessionHistory[0].distractionSeconds,2);
+  now += 1000;
+  await daemon.tick(now);
+  assert.equal(day.distractionSeconds,3);
+  await post('start-focus',{open_ended:true});
+  state.live.pcProcessName = 'code.exe';
+  state.live.pcIdleSeconds = 120;
+  now += 3000;
+  await post('finish-focus',{started_at:base+4000});
+  assert.equal(day.sessionHistory[1].awaySeconds,3);
+  assert.equal(day.focusSeconds,0);
+});
 
 test('跨午夜分桶，结束 tick 只计截止时间之前的秒数',async t=>{
   const {daemon,state} = await fixture(t);

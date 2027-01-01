@@ -4,6 +4,7 @@ const routes = new Map(
   Object.entries({
     app_preferences: 'preferences',
     start_focus: 'start-focus',
+    finish_focus: 'finish-focus',
     toggle_paper_mode: 'toggle-paper-mode',
     request_early_exit: 'early-exit',
     review_pending_request: 'review',
@@ -107,6 +108,8 @@ export async function request(port, name, args, dir) {
       active,
       subject,
       paperMode,
+      startedAt: s.focus.startedAt,
+      openEnded: s.focus.openEnded === true,
       endsAt,
       remainingSeconds: remaining(endsAt),
     },

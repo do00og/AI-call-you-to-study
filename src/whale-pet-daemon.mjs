@@ -137,9 +137,14 @@ function buildToolExecutors() {
       return await fetchGuard('/ctrl/start-focus', 'POST', {
         subject: args.subject || '自主学习',
         duration_minutes: Number(args.duration_minutes) || 50,
+        open_ended: args.open_ended === true,
         goal_note: args.goal_note || '',
         paper_mode: Boolean(args.paper_mode)
       });
+    },
+    async finish_focus() {
+      const { state } = await fetchGuard('/status');
+      return await fetchGuard('/ctrl/finish-focus', 'POST', { started_at: state.focus.startedAt });
     },
     async get_pending_reviews() {
       const data = await fetchGuard('/status');
