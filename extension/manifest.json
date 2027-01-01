@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "大肥鱼专注守护 · DeepSeek Harness",
-  "version": "1.0.0",
+  "version": "1.2.1",
   "description": "大肥鱼（DeepSeek Chan）桌宠与专注守护联动扩展：B站净化、灰区送审大肥鱼批条子与 24h 脱敏护盾。",
   "icons": {
     "16": "icons/icon-16.png",

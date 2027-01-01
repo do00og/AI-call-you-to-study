@@ -1,6 +1,6 @@
 // B 站源头净化 + 元数据提取（标题 / 分区 / UP主 / Tag / 简介）交由守护引擎判定
 
-const PURIFY_STYLE_ID = 'maomao-bili-purify-style';
+const PURIFY_STYLE_ID = 'whale-bili-purify-style';
 const PURIFY_CSS = `
 /* 隐藏 B 站首页瀑布流推荐、轮播图、热门与搜索热词 */
 .feed2, .recommended-container_floor-aside, .bili-feed4-layout, .floor-single-card,
@@ -56,22 +56,19 @@ function collectBilibiliMeta() {
 }
 
 async function checkCurrentPage(force = false) {
-  const { focus, rules } = await chrome.storage.local.get(['focus', 'rules']);
-  const focusActive = Boolean(focus?.active);
+  const { focus, rules, daemonOnline } = await chrome.storage.local.get(['focus', 'rules', 'daemonOnline']);
+  const focusActive = daemonOnline !== false && Boolean(focus?.active);
   const purifyOn = focusActive && rules?.bilibiliPurifyEnabled !== false;
   applyPurifyCss(purifyOn);
 
-  if (!focusActive) {
-    lastEvaluatedUrl = '';
-    return;
-  }
-
+  // 非专注期也需要判断 24 小时护盾，不能因净化未开启而跳过。
   const currentUrl = location.href;
   if (!force && currentUrl === lastEvaluatedUrl) return;
   lastEvaluatedUrl = currentUrl;
 
   // 等待 B 站 SPA 标题与标签渲染稳定
   await new Promise((r) => setTimeout(r, 900));
+  if (currentUrl !== location.href) return;
   const payload = collectBilibiliMeta();
   try {
     await chrome.runtime.sendMessage({ type: 'EVALUATE_PAGE', payload });
@@ -79,7 +76,7 @@ async function checkCurrentPage(force = false) {
 }
 
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.focus || changes.rules) {
+  if (changes.focus || changes.rules || changes.daemonOnline) {
     checkCurrentPage(true);
   }
 });

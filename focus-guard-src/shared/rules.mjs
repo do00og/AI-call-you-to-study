@@ -181,62 +181,20 @@ export function isAndroidWhitelisted(pkg = '', customWhitelist = []) {
   return false;
 }
 
-// 默认精简高频 NSFW 域名库（仅做本地离线第一层防线，可扩展，不记录日志明文）
-export const DEFAULT_NSFW_DOMAINS = [
-  'pornhub.com', 'xvideos.com', 'xnxx.com', 'xhamster.com', 'redtube.com',
-  'youporn.com', 'spankbang.com', 'eporner.com', 'tube8.com', 'beeg.com',
-  'brazzers.com', 'onlyfans.com', 'chaturbate.com', 'stripchat.com', 'cam4.com',
-  'livejasmin.com', 'bongacams.com', 'myfreecams.com', 'rule34.xxx', 'rule34.paheal.net',
-  'nhentai.net', 'e-hentai.org', 'exhentai.org', 'hitomi.la', 'hanime1.me', 'hanime.tv',
-  'hentaihaven.xxx', 'javhd.com', 'javbus.com', 'javdb.com', 'missav.com', 'missav.ws',
-  'jable.tv', '91porn.com', 'caoliu.com', 't66y.com', 'sehuatang.org', 'sis001.com',
-  'iwara.tv', 'gelbooru.com', 'danbooru.donmai.us', 'kemono.su', 'coomer.su',
-  'jmcomic.me', '18comic.vip', '18comic.org', 'wnacg.com', 'pixivision-r18.invalid'
-];
-
-// 本地启发式敏感特征（仅在页面加载本地检测，绝不上传或记录具体内容）
-export const NSFW_HEURISTIC_REGEX = new RegExp(
-  [
-    '\\b(porn|pornhub|xvideos|xnxx|xhamster|hentai|nhentai|javhd|missav|jable|onlyfans|chaturbate|stripchat|rule34|nsfw|xxxvideo|sexvideo|camgirl)\\b',
-    '(成人视频|色情网站|免费黄片|国产自拍|日韩无码|欧美无码|在线av|伦理片在线|福利导航|约炮|本子库|里番在线|18禁漫画)'
-  ].join('|'),
-  'i'
-);
+export { DEFAULT_NSFW_DOMAINS, NSFW_HEURISTIC_REGEX, normalizeDomain, extractDomainFromUrl } from '../../extension/shield-rules.js';
+import { domainCandidates, domainHashInput, extractDomainFromUrl, matchesBasicShield } from '../../extension/shield-rules.js';
 
 export function hashDomain(domain) {
-  const normalized = normalizeDomain(domain);
-  return crypto.createHash('sha256').update(`maomao-shield::${normalized}`).digest('hex');
-}
-
-export function normalizeDomain(input) {
-  let s = String(input || '').trim().toLowerCase();
-  s = s.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].split(':')[0];
-  return s;
-}
-
-export function extractDomainFromUrl(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    return normalizeDomain(u.hostname);
-  } catch {
-    return normalizeDomain(rawUrl);
-  }
+  return crypto.createHash('sha256').update(domainHashInput(domain)).digest('hex');
 }
 
 export function isNsfwTarget({ url = '', title = '', description = '', customHashedDomains = [] }) {
+  const layer = matchesBasicShield({url, title, description});
+  if (layer) return {blocked:true, layer};
   const domain = extractDomainFromUrl(url);
   if (domain) {
-    // 1. 内置开源常见域名匹配（含子域名）
-    for (const bad of DEFAULT_NSFW_DOMAINS) {
-      if (domain === bad || domain.endsWith(`.${bad}`)) {
-        return { blocked: true, layer: 'domain_list' };
-      }
-    }
-    // 2. 离线大哈希库 + 个人自定义严禁名单（单向哈希比对，含所有逐级父域名）
     const offlineSet = getOfflineShieldHashSet();
-    const parts = domain.split('.');
-    for (let i = 0; i <= Math.max(0, parts.length - 2); i += 1) {
-      const candidate = parts.slice(i).join('.');
+    for (const candidate of domainCandidates(domain)) {
       const fullHash = hashDomain(candidate);
       if (customHashedDomains.includes(fullHash)) {
         return { blocked: true, layer: 'personal_hash_list' };
@@ -245,11 +203,6 @@ export function isNsfwTarget({ url = '', title = '', description = '', customHas
         return { blocked: true, layer: 'offline_hash_db' };
       }
     }
-  }
-  // 3. 本地启发式特征检查（不记录命中文本）
-  const combined = `${url} ${title} ${description}`;
-  if (NSFW_HEURISTIC_REGEX.test(combined)) {
-    return { blocked: true, layer: 'local_heuristic' };
   }
   return { blocked: false, layer: null };
 }
@@ -275,7 +228,7 @@ export function evaluateBilibiliPage({
   const lowerUrl = String(url).toLowerCase();
   const bvid = extractBvid(url);
 
-  // 检查是否已有主猫猫签发的有效限时放行条
+  // 检查是否已有大肥鱼签发的有效限时放行条
   const now = Date.now();
   const activePass = tempPasses.find((p) => {
     if (p.expiresAt <= now) return false;
@@ -286,7 +239,7 @@ export function evaluateBilibiliPage({
   if (activePass) {
     return {
       decision: 'allow',
-      reason: `已持有猫猫批复的限时放行条（剩余约 ${Math.max(1, Math.ceil((activePass.expiresAt - now) / 60000))} 分钟）`,
+      reason: `已持有大肥鱼批复的限时放行条（剩余约 ${Math.max(1, Math.ceil((activePass.expiresAt - now) / 60000))} 分钟）`,
       bvid
     };
   }
@@ -383,15 +336,15 @@ export function evaluateBilibiliPage({
     };
   }
 
-  // 第 4 层：灰区模糊视频 -> 交由 Antigravity 主猫猫亲自审理！
+  // 第 4 层：灰区模糊视频 -> 交由 DeepSeek Harness 大肥鱼亲自审理！
   return {
     decision: 'pending_review',
-    reason: '这个视频标题/分区有点模糊，已进入 Antigravity 猫猫待审队列，请向猫猫说明理由申请限时放行条哦～',
+    reason: '无法确定视频是否与学习有关，已送入大肥鱼待审队列。',
     bvid
   };
 }
 
-// 日常可信基础站点白名单（用于 24h 陌生站点首次准入门禁：这些正规站免审，其余陌生域名首次打开均需猫猫审理）
+// 日常可信基础站点白名单（用于 24h 陌生站点首次准入门禁：这些正规站免审，其余陌生域名首次打开均需大肥鱼审理）
 export const DEFAULT_TRUSTED_DAILY_DOMAINS = [
   'localhost', '127.0.0.1',
   // 搜索引擎与基础服务
@@ -439,17 +392,17 @@ export function evaluateGeneralUrl({
   description = '',
   focusActive = false,
   unknownSite24hGateEnabled = false,
+  nsfw24hShieldEnabled = true,
   customHashedDomains = [],
   whitelistDomains = [],
   blacklistDomains = [],
   tempPasses = []
 }) {
   // 24 小时常驻不良网页防线（无论是否开启专注模式均生效！）
-  const nsfw = isNsfwTarget({ url, title, description, customHashedDomains });
-  if (nsfw.blocked) {
+  if (nsfw24hShieldEnabled && isNsfwTarget({ url, title, description, customHashedDomains }).blocked) {
     return {
       decision: 'shield_block',
-      reason: '猫猫 24 小时护盾已拦截，深呼吸十秒离开这里吧，我在 Antigravity 陪你。',
+      reason: '大肥鱼 24 小时护盾已拦截，深呼吸十秒离开这里吧，我在 DeepSeek Harness 陪你。',
       desensitized: true
     };
   }
@@ -464,16 +417,16 @@ export function evaluateGeneralUrl({
   if (activePass) {
     return {
       decision: 'allow',
-      reason: `已持有猫猫批复的限时放行条（剩余约 ${Math.max(1, Math.ceil((activePass.expiresAt - now) / 60000))} 分钟）`
+      reason: `已持有大肥鱼批复的限时放行条（剩余约 ${Math.max(1, Math.ceil((activePass.expiresAt - now) / 60000))} 分钟）`
     };
   }
 
   if (!focusActive) {
-    // 24 小时陌生站点首次准入门禁：不在可信白名单中的陌生网站，首次必须经猫猫审理！
+    // 24 小时陌生站点首次准入门禁：不在可信白名单中的陌生网站，首次必须经大肥鱼审理！
     if (unknownSite24hGateEnabled && !isTrustedDailyDomain(domain, whitelistDomains)) {
       return {
         decision: 'pending_review',
-        reason: `24h 陌生站点首次准入门禁：${domain} 尚未在猫猫信任白名单中，请前往 Antigravity 让猫猫亲自审一眼放行（正规站批准后可一键加入永久白名单，不合规站点将被哈希永久拉黑）`
+        reason: `24h 陌生站点首次准入门禁：${domain} 尚未在大肥鱼信任白名单中，请在控制台或 DeepSeek Harness 中审理。`
       };
     }
     return { decision: 'allow', reason: '非专注时段可信站点正常放行' };
@@ -507,14 +460,14 @@ export function evaluateGeneralUrl({
   ) {
     return {
       decision: 'pending_review',
-      reason: `专注期间 ${domain} 属于易走神站点，若确需查资料，请在 Antigravity 向猫猫申请限时放行条`
+      reason: `专注期间 ${domain} 属于易走神站点，若确需查资料，请在 DeepSeek Harness 向大肥鱼申请限时放行条`
     };
   }
 
   if (unknownSite24hGateEnabled && !isTrustedDailyDomain(domain, whitelistDomains)) {
     return {
       decision: 'pending_review',
-      reason: `24h 陌生站点首次准入门禁：${domain} 尚未在猫猫信任白名单中，请先在 Antigravity 让猫猫审一眼放行`
+      reason: `24h 陌生站点首次准入门禁：${domain} 尚未在大肥鱼信任白名单中，请先在 DeepSeek Harness 让大肥鱼审一眼放行`
     };
   }
 

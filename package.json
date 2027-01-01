@@ -5,6 +5,7 @@
   "type": "module",
   "description": "大肥鱼（DeepSeek Harness）桌面宠物 + 全维度专注守护伴侣 v1.2.0（与 antigravity-maomao 主分支核心引擎 1:1 同步）",
   "scripts": {
+    "launch": "node src/whale-launch.mjs",
     "console": "electron console/main.mjs",
     "setup": "node install.mjs",
     "start": "node src/whale-pet-daemon.mjs --auto-window --with-guard",

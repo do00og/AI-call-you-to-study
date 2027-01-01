@@ -1,12 +1,20 @@
 import './local-auth.js';
+import { offlineVerdict } from './offline-shield.js';
+import { extractDomainFromUrl } from './shield-rules.js';
 const DAEMON_URL = 'http://127.0.0.1:17430';
+
+async function markOffline() {
+  await chrome.storage.local.set({ daemonOnline: false, lastSyncAt: Date.now() });
+  await chrome.action.setBadgeText({ text: '离线' });
+  await chrome.action.setBadgeBackgroundColor({ color: '#a35411' });
+}
 
 async function syncHeartbeat(extra = {}) {
   try {
     const res = await fetch(`${DAEMON_URL}/ext/heartbeat`, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + globalThis.whaleKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify(extra)
+      body: JSON.stringify(extra), signal: AbortSignal.timeout(3500)
     });
     if (!res.ok) throw new Error('daemon_http_error');
     const data = await res.json();
@@ -22,9 +30,7 @@ async function syncHeartbeat(extra = {}) {
     await updateBadge(data.focus, data.pendingCount || 0);
     return data;
   } catch {
-    await chrome.storage.local.set({ daemonOnline: false, lastSyncAt: Date.now() });
-    await chrome.action.setBadgeText({ text: 'OFF' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#64748b' });
+    await markOffline();
     return null;
   }
 }
@@ -41,18 +47,36 @@ async function updateBadge(focus, pendingCount) {
   }
 }
 
-async function evaluateAndAct(tabId, payload) {
+async function evaluate(payload) {
   try {
     const res = await fetch(`${DAEMON_URL}/ext/evaluate`, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + globalThis.whaleKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(2500)
     });
-    if (!res.ok) return { decision: 'allow' };
+    if (!res.ok) throw Error('daemon_http_error');
     const verdict = await res.json();
+    if (!['allow','allow_purified','pending_review','block','shield_block'].includes(verdict?.decision)) {
+      throw Error('invalid_verdict');
+    }
+    return verdict;
+  } catch {
+    void markOffline().catch(() => {});
+    return offlineVerdict(payload);
+  }
+}
+
+async function evaluateAndAct(tabId, payload) {
+  const verdict = await evaluate(payload);
+  if (verdict.decision === 'allow' || verdict.decision === 'allow_purified') return verdict;
+  try {
+    // 等待后台时用户可能已换页，不能把迟到的结果应用到其他页面。
+    const tab = await chrome.tabs.get(tabId);
+    if ((tab.pendingUrl || tab.url) !== payload.url) return {decision:'stale'};
 
     if (verdict.decision === 'shield_block') {
-      const target = chrome.runtime.getURL('blocked.html?mode=shield');
+      const test = extractDomainFromUrl(payload.url) === 'whale-shield-test.invalid';
+      const target = chrome.runtime.getURL('blocked.html?mode=shield' + (test ? '&test=1' : '') + (verdict.offline ? '&local=1' : ''));
       await chrome.tabs.update(tabId, { url: target });
       return verdict;
     }
@@ -83,7 +107,7 @@ async function evaluateAndAct(tabId, payload) {
 
     return verdict;
   } catch {
-    return { decision: 'allow' };
+    return { decision: 'navigation_failed' };
   }
 }
 

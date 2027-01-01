@@ -25,7 +25,7 @@ import {
   inferActivityState
 } from './focus-accounting.mjs';
 import { SnapshotManager } from './snapshot-manager.mjs';
-import { executeAndRecordInterventions, planFocusInterventions } from './intervention.mjs';
+import { activeReviews, executeAndRecordInterventions, planFocusInterventions } from './intervention.mjs';
 import { evaluateFromExtension, handleDaemonHttpRequest } from './http-routes.mjs';
 
 const TICK_MS = 4000;
@@ -139,7 +139,7 @@ export class FocusGuardDaemon {
 
         // 1. 清理过期放行条与超时待审（15 分钟）
         s.tempPasses = s.tempPasses.filter((p) => p.expiresAt > now);
-        s.pendingReviews = s.pendingReviews.filter((r) => now - r.requestedAt < 15 * 60_000);
+        s.pendingReviews = activeReviews(s, now);
 
         // 2. 更新电脑实时状态与精准分类
         const proc = (pc.processName || '').toLowerCase();

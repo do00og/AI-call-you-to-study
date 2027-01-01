@@ -22,7 +22,7 @@ export async function request(port, name, args, dir) {
     });
     const data = await response.json();
     if (!response.ok || data.ok === false)
-      throw Error(data.error || '操作未完成');
+      throw Error(data.error || data.message || '操作未完成');
     return data;
   }
   let message = '';

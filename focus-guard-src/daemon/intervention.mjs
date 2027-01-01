@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
 import { computeMood, ensureTodayBucket, recordRecentEvent } from '../shared/store.mjs';
 
+export function activeReviews(state, now = Date.now()) {
+  return state.pendingReviews.filter(r => now - r.requestedAt < 15 * 60_000);
+}
+
 export function enqueuePendingReview(state, item, now = Date.now()) {
+  state.pendingReviews = activeReviews(state, now);
   const existing = state.pendingReviews.find((r) => r.targetKey === item.targetKey);
   if (existing) {
     existing.requestedAt = now;
@@ -16,7 +21,7 @@ export function enqueuePendingReview(state, item, now = Date.now()) {
   if (state.pendingReviews.length > 20) {
     state.pendingReviews.pop();
   }
-  recordRecentEvent(state, 'pending_review', `灰区待审：${item.title.slice(0, 36)}（等待猫猫批复）`, now);
+  recordRecentEvent(state, 'pending_review', `灰区待审：${item.title.slice(0, 36)}（等待大肥鱼批复）`, now);
   return id;
 }
 

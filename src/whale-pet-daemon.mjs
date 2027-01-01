@@ -259,6 +259,7 @@ async function handleRequest(req, res) {
   if (req.method === 'POST' && p === '/ctrl/window') {
     const body = await readJson(req);
     if (body.action === 'stop') return sendJson(res, 200, { ok: true, ...electronHost.stopWindow() });
+    if (body.action === 'ensure') return sendJson(res, 200, { ok: true, ...electronHost.startWindow(false) });
     return sendJson(res, 200, { ok: true, ...electronHost.startWindow(true) });
   }
   if (req.method === 'POST' && p === '/ctrl/say') {

@@ -20,7 +20,11 @@ const askStatusEl = document.getElementById('ask-status');
 if (mode === 'shield') {
   iconEl.textContent = '🛡️🐋';
   headingEl.textContent = '大肥鱼 24 小时护盾已经温柔挡下啦';
-  reasonEl.textContent = '先别自责，也别继续点下去了～深呼吸十秒，喝一口水，离开这个页面。本次拦截已完全脱敏，不会记录任何网址或画面。';
+  reasonEl.textContent = '护盾已阻止访问。拦截页不会显示原网址或标题。';
+  if (params.get('test') === '1') {
+    headingEl.textContent = '🐋 大肥鱼护盾自测通过';
+    reasonEl.textContent = params.get('local') === '1' ? '本地护盾成功拦截了测试地址。桌面守护未连接。' : '桌面守护和浏览器扩展已成功拦截测试地址。';
+  }
   tipEl.textContent = '压力大的时候随时双击桌面大肥鱼聊聊天，你不是一个人在扛哦。';
 } else if (mode === 'pending') {
   iconEl.textContent = '⚖️🐋';
@@ -30,38 +34,49 @@ if (mode === 'shield') {
   metaEl.textContent = `待审编号：${reviewId || '待同步'}\n页面标题：${title || '未命名页面'}`;
   askBox.hidden = false;
 
-  const pollForApproval = () => {
-    if (!returnUrl || !/^https?:/.test(returnUrl)) return;
-    let host = '';
-    try { host = new URL(returnUrl).hostname.replace(/^www\./i, '').toLowerCase(); } catch {}
-    const started = Date.now();
-    const timer = setInterval(async () => {
-      if (Date.now() - started > 65_000) {
-        clearInterval(timer);
+  const waitingMessage = '可在大肥鱼控制台的「待审队列」或 DSH 中处理，批准后自动返回。';
+  const offlineMessage = '守护连接中断，正在重连…';
+  let finished = false;
+  async function checkReview() {
+    if (!reviewId || !/^https?:/.test(returnUrl)) return;
+    try {
+      const res = await fetch('http://127.0.0.1:17430/ext/review-status?id=' + encodeURIComponent(reviewId), {
+        headers: { Authorization: 'Bearer ' + globalThis.whaleKey },
+        signal: AbortSignal.timeout(4000), cache: 'no-store'
+      });
+      if (res.status === 403 || res.status === 404) {
+        askStatusEl.textContent = '请更新并重启大肥鱼，重新加载浏览器扩展。';
         return;
       }
-      try {
-        const res = await fetch('http://127.0.0.1:17430/ext/passes', {headers:{Authorization:'Bearer ' + globalThis.whaleKey}});
-        if (!res.ok) return;
-        const data = await res.json();
-        const passes = data?.passes || [];
-        const approved = passes.some((p) => {
-          const k = String(p.targetKey || '').toLowerCase();
-          return k && (host.includes(k) || k.includes(host) || returnUrl.toLowerCase().includes(k));
-        });
-        if (approved) {
-          clearInterval(timer);
-          askStatusEl.textContent = '✨ 大肥鱼已批准放行！正在自动为你打开页面…';
-          setTimeout(() => { location.href = returnUrl; }, 600);
+      if (!res.ok) throw Error('offline');
+      const { status } = await res.json();
+      if (status === 'approved' || status === 'closed') {
+        finished = true;
+        askPetBtn.disabled = true;
+        askReasonInput.disabled = true;
+        if (status === 'approved') {
+          askStatusEl.textContent = '大肥鱼已批准放行，正在返回原页面…';
+          setTimeout(() => location.replace(returnUrl), 600);
+        } else {
+          askStatusEl.textContent = '本次申请已被拒绝或过期，未放行。';
+          retryBtn.textContent = '重新申请';
         }
-      } catch {}
-    }, 2000);
-  };
+        return;
+      }
+      if (askStatusEl.textContent === offlineMessage) askStatusEl.textContent = waitingMessage;
+    } catch {
+      askStatusEl.textContent = offlineMessage;
+    }
+    setTimeout(checkReview, 2000);
+  }
+  askStatusEl.textContent = waitingMessage;
+  checkReview();
 
   const submitToDesktopPet = async () => {
+    if (finished || askPetBtn.disabled) return;
     askPetBtn.disabled = true;
     askPetBtn.textContent = '呼叫中…';
-    askStatusEl.textContent = '正在呼叫桌面大肥鱼通过 DeepSeek Harness 审理，请留意屏幕底边气泡～';
+    askStatusEl.textContent = '正在呼叫桌面大肥鱼审理，请留意屏幕底边气泡～';
     try {
       const res = await fetch('http://127.0.0.1:17435/ext/review', {
         method: 'POST',
@@ -75,15 +90,16 @@ if (mode === 'shield') {
         })
       });
       const data = await res.json();
+      if (finished) return;
       if (data && data.ok) {
         askStatusEl.textContent = '🐋 已发给桌面大肥鱼啦！看屏幕底边气泡回复；批准后这里会自动帮你跳回原页面~';
-        pollForApproval();
       } else {
         askStatusEl.textContent = `桌面大肥鱼暂时没连上 DeepSeek（${data?.error || '未配置 Key'}），请在 config.json 填写 DeepSeek API Key 或在 DeepSeek Harness 中审理～`;
         askPetBtn.disabled = false;
         askPetBtn.textContent = '🐋 呼叫大肥鱼审理';
       }
     } catch {
+      if (finished) return;
       askStatusEl.textContent = '未检测到桌面大肥鱼运行（127.0.0.1:17435），请先双击「启动大肥鱼.bat」～';
       askPetBtn.disabled = false;
       askPetBtn.textContent = '🐋 呼叫大肥鱼审理';
@@ -98,7 +114,7 @@ if (mode === 'shield') {
   if (returnUrl && /^https?:/.test(returnUrl)) {
     retryBtn.hidden = false;
     retryBtn.addEventListener('click', () => {
-      location.href = returnUrl;
+      location.replace(returnUrl);
     });
   }
   tipEl.textContent = '如果其实只是顺手想摸鱼，点蓝色按钮关掉就好，大肥鱼会为你骄傲的！';

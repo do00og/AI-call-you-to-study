@@ -8,3 +8,5 @@ state.json
 .DS_Store
 Thumbs.db
 /extension/local-auth.js
+/extension/shield-hashes.txt
+/dsh-launcher/location.json

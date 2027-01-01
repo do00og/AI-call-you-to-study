@@ -38,6 +38,10 @@ test('控制和状态要求进程令牌，扩展仅能调用指定接口，CLI �
     assert.equal((await post('/ctrl/start-focus',{...auth,origin:'https://example.org'})).status,403);
     assert.equal(guard.store.getState().focus.active,false);
     assert.equal((await post('/ext/heartbeat',ext)).status,200);
+    assert.deepEqual(JSON.parse(await cli('status','--brief')), {
+      guard:'online', petService:'not_started_or_wrong_directory', petWindow:null,
+      focusActive:false, extensionConnected:true
+    });
     assert.equal((await post('/ext/heartbeat',{...ext,authorization:''})).status,403);
     const beforeDashboard = structuredClone(guard.store.getState().live);
     const panel = await (await fetch(base+'/ext/dashboard',{headers:ext})).json();
@@ -90,6 +94,11 @@ test('无窗口桌宠进程与 CLI 通过独立令牌通信', {timeout:20000}, a
     assert.equal((await fetch(base+'/ctrl/status',{headers})).status,200);
     const {stdout} = await promisify(execFile)(process.execPath,['src/whale-cli.mjs','look','deepseek'],{env});
     assert.equal(JSON.parse(stdout).skin.scheme,'deepseek');
+    const brief = await promisify(execFile)(process.execPath,['src/whale-cli.mjs','status','--brief'],{env});
+    assert.deepEqual(JSON.parse(brief.stdout), {
+      guard:'not_started_or_wrong_directory', petService:'online', petWindow:false,
+      focusActive:null, extensionConnected:null
+    });
   } finally {
     if (child.exitCode === null) { const done = once(child,'exit'); child.kill(); await done; }
   }
@@ -134,6 +143,55 @@ test('清理失效快照，保留权限失败记录，重试不会删除后来�
   assert.equal(fs.readFileSync(other,'utf8'),'untouched');
 });
 import {request} from '../console/client.mjs';
+
+test('扩展按申请编号跟踪，批准仅放行原目标，驳回和过期不会返回', async t => {
+  let guard;
+  t.after(async () => { if (guard) await guard.stop(); });
+  const dir = temp(t);
+  guard = createWhaleGuardDaemon({dataDir:dir, port:0, tickMs:0, platform:{dispose(){}}});
+  await guard.start();
+  guard.keys.extension = 'fixture-extension';
+  const headers = {authorization:'Bearer fixture-extension',origin:'chrome-extension://'+'a'.repeat(32)};
+  const base = 'http://127.0.0.1:' + guard.port + '/ext/';
+  const check = async (id, status) => {
+    const res = await fetch(base+'review-status?id='+encodeURIComponent(id),{headers});
+    assert.equal(res.status,200);
+    assert.deepEqual(await res.json(),{status});
+  };
+  const evaluate = async url => (await fetch(base+'evaluate',{
+    method:'POST', headers, body:JSON.stringify({url,title:'沿途随拍'})
+  })).json();
+  const call = (name,args) => request(guard.port,name,args,dir);
+  await call('start_focus',{duration_minutes:25,subject:'阅读'});
+  const web = 'https://example.org/reading';
+  const bili = 'https://www.bilibili.com/video/BV1GrayTest';
+  const a = await evaluate(web);
+  const b = await evaluate(bili);
+  assert.equal(a.decision,'pending_review');
+  assert.equal(b.decision,'pending_review');
+  assert.notEqual(a.reviewId,b.reviewId);
+  assert.equal((await evaluate(web)).reviewId,a.reviewId);
+  assert.equal((await fetch(base+'review-status?id='+a.reviewId)).status,403);
+  assert.equal((await fetch(base+'review-status',{headers})).status,400);
+  await check(a.reviewId,'pending');
+  await call('review_pending_request',{review_id:a.reviewId,decision:'approve',allow_minutes:25});
+  await check(a.reviewId,'approved');
+  await check(b.reviewId,'pending');
+  assert.equal((await evaluate(web)).decision,'allow');
+  await call('review_pending_request',{review_id:b.reviewId,decision:'reject'});
+  await check(b.reviewId,'closed');
+  assert.equal(guard.store.getState().pendingReviews.length,0);
+  const c = await evaluate(bili);
+  assert.equal(c.decision,'pending_review');
+  guard.store.mutate(s => {
+    s.tempPasses[0].expiresAt = Date.now()-1;
+    s.pendingReviews[0].requestedAt -= 16*60000;
+  });
+  await check(c.reviewId,'closed');
+  await check(a.reviewId,'closed');
+  await assert.rejects(call('review_pending_request',{review_id:c.reviewId,decision:'approve'}), /已过期/);
+  assert.notEqual((await evaluate(bili)).reviewId,c.reviewId);
+});
 
 test('桌面控制台读取统计并操作隔离的专注会话',async t=>{
  const dir=temp(t);

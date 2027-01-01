@@ -60,6 +60,8 @@ export function dashboard(state, now = Date.now()) {
     days, subject: state.focus.active ? state.focus.subject || '专注中' : '',
     paper: !!state.focus.paperMode, pending: state.pendingReviews.length,
     purify: state.rules.bilibiliPurifyEnabled !== false,
+    shield: state.rules.nsfw24hShieldEnabled !== false,
+    unknownGate: state.rules.unknownSite24hGateEnabled !== false,
     minutes: report.minutes, rest: report.rest
   };
 }

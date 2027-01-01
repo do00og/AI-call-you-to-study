@@ -12,11 +12,17 @@ description: 控制大肥鱼（DeepSeek Chan）桌面宠物与专注守护伴侣
 
 ## 常用控制命令
 
+当用户明确要求「一键启动大肥鱼」或「打开大肥鱼和控制台」时，运行一次以下命令。它会打开守护、桌宠和控制台，不会开始专注。只读查询不要启动任何服务。
+
+```bash
+node "{{WHALE_ROOT}}/src/whale-launch.mjs"
+```
+
 使用内置 CLI `src/whale-cli.mjs` 即可一键联动：
 
-- **查看专注与大肥鱼实时状态**：
+- **查看专注与大肥鱼实时状态**。默认使用精简查询，避免返回浏览记录和窗口标题。桌宠服务在线与桌宠窗口已连接是两项独立状态。未授权时请提示用户确认守护服务和本技能来自同一安装目录，未知状态不要当作关闭。
   ```bash
-  node "{{WHALE_ROOT}}/src/whale-cli.mjs" status
+  node "{{WHALE_ROOT}}/src/whale-cli.mjs" status --brief
   ```
 - **查看学习成长与专注报告（近 28 天统计与建议）**：
   ```bash

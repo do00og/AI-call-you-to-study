@@ -85,6 +85,16 @@ export function renderSkillMarkdown(template, rootDir) {
   return String(template || '').replace(/\{\{WHALE_ROOT\}\}/g, normalized);
 }
 
+export function installOfflineShield(root = ROOT) {
+  fs.copyFileSync(path.join(root, 'data', 'shield-hashes.txt'), path.join(root, 'extension', 'shield-hashes.txt'));
+}
+
+export function prepareDshButton(root = ROOT) {
+  const bundle = path.join(root, 'dsh-launcher');
+  fs.writeFileSync(path.join(bundle, 'location.json'), JSON.stringify({root, node: process.execPath}), 'utf8');
+  return bundle;
+}
+
 function installDshSkill() {
   if (SKIP_SKILL) {
     console.log('[install] 已跳过 DSH Skill 安装 (--skip-skill)');
@@ -100,15 +110,15 @@ function installDshSkill() {
   fs.mkdirSync(targetDir, { recursive: true });
   const rendered = renderSkillMarkdown(fs.readFileSync(templatePath, 'utf8'), ROOT);
   fs.writeFileSync(targetFile, rendered, 'utf8');
+  prepareDshButton();
   console.log(`[install] 已安装 DeepSeek Harness Skill：${targetFile} ✓`);
 }
 
 function printNextSteps() {
   const extDir = path.join(ROOT, 'extension');
   console.log('\n🎉 大肥鱼专注守护与桌面宠物（v1.2.0）安装完成！');
-  console.log('接下来只需 2 步即可起飞：');
-  console.log('  1. 启动大肥鱼桌宠 + 专注守护引擎：');
-  console.log('     npm start');
+  console.log('  1. 在 DSH 的插件页添加一次本地插件，然后点击左侧栏底部的「启动大肥鱼」。');
+  console.log('     不使用 DSH 时可直接运行 npm run launch');
   console.log('  2. 在 Edge / Chrome 浏览器加载净化与拦截扩展：');
   console.log(`     打开 chrome://extensions 或 edge://extensions -> 开启「开发者模式」->「加载解压缩的扩展」-> 选择：\n     ${extDir}`);
   console.log('\n常用 CLI 示例：');
@@ -116,6 +126,10 @@ function printNextSteps() {
   console.log('  npm run cli -- start "自选科目" 50');
   console.log('  npm run cli -- report');
   console.log('  npm run cli -- mode normal   # 支持 normal / strict / companion');
+  if (!SKIP_SKILL) {
+    console.log('\n在 DSH 添加本地插件时，复制下面这一行完整路径');
+    console.log(path.join(ROOT, 'dsh-launcher'));
+  }
 }
 
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -123,6 +137,7 @@ if (isDirectRun) {
   checkNodeVersion();
   ensureDependencies();
   installExtensionKey();
+  installOfflineShield();
   ensureConfig();
   installDshSkill();
   printNextSteps();

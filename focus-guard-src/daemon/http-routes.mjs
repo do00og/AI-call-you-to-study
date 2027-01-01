@@ -14,11 +14,12 @@ import {
   evaluateBilibiliPage,
   evaluateGeneralUrl,
   extractDomainFromUrl,
+  isNsfwTarget,
   hashDomain,
   normalizeDomain
 } from '../shared/rules.mjs';
 import { pickUnlockChallenge, verifyChallengeAnswers } from '../shared/questions.mjs';
-import { enqueuePendingReview } from './intervention.mjs';
+import { activeReviews, enqueuePendingReview } from './intervention.mjs';
 
 export function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -55,7 +56,7 @@ export function evaluateFromExtension(store, payload) {
       s.live.extensionConnected = true;
 
       // 第 1 步：24 小时常驻不良网页检查（命中后严格脱敏，不存 URL/标题）
-      if (s.rules.nsfw24hShieldEnabled) {
+      if (s.rules.nsfw24hShieldEnabled !== false) {
         const generalCheck = evaluateGeneralUrl({
           url,
           title,
@@ -67,6 +68,7 @@ export function evaluateFromExtension(store, payload) {
           tempPasses: s.tempPasses
         });
         if (generalCheck.decision === 'shield_block') {
+          s.live.browserTitle = s.live.browserDomain = s.live.browserUrl = '';
           today.shieldBlockedCount += 1;
           s.live.mood = 'strict';
           recordRecentEvent(s, 'shield_blocked', '24 小时护盾已拦截一次高危访问（已完全脱敏）', now);
@@ -91,6 +93,7 @@ export function evaluateFromExtension(store, payload) {
             description,
             focusActive: false,
             unknownSite24hGateEnabled: true,
+            nsfw24hShieldEnabled: false, // 前置护盾已检查
             customHashedDomains: s.rules.customNsfwHashes,
             whitelistDomains: s.rules.whitelistDomains,
             blacklistDomains: s.rules.blacklistDomains,
@@ -174,6 +177,7 @@ export function evaluateFromExtension(store, payload) {
         description,
         focusActive: s.focus.active,
         unknownSite24hGateEnabled: s.rules.unknownSite24hGateEnabled,
+        nsfw24hShieldEnabled: false, // 前置护盾已检查
         customHashedDomains: s.rules.customNsfwHashes,
         whitelistDomains: s.rules.whitelistDomains,
         blacklistDomains: s.rules.blacklistDomains,
@@ -214,6 +218,15 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
   }
   if (req.method === 'OPTIONS') return res.writeHead(204).end();
   res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'GET' && route === '/ext/review-status') {
+    const id = new URL(req.url, 'http://127.0.0.1').searchParams.get('id');
+    if (!id) return sendJson(res, 400, { ok: false });
+    const state = store.getState();
+    const now = Date.now();
+    const approved = state.tempPasses.some(p => p.reviewId === id && p.expiresAt > now);
+    const pending = activeReviews(state, now).some(r => r.id === id);
+    return sendJson(res, 200, { status: approved ? 'approved' : pending ? 'pending' : 'closed' });
+  }
   if (req.method === 'GET' && route === '/ext/passes') {
     const passes = store.getState().tempPasses.filter(p => p.expiresAt > Date.now());
     return sendJson(res, 200, { passes: passes.map(p => ({ targetKey: p.targetKey })) });
@@ -222,6 +235,10 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
   try {
     if (req.method === 'GET' && route === '/health') {
       return sendJson(res, 200, { ok: true, pid: process.pid, port });
+    }
+
+    if (req.method === 'GET' && route === '/ctrl/ready') {
+      return sendJson(res, 200, {ok: true, port});
     }
 
     if (req.method === 'GET' && route === '/ext/dashboard') {
@@ -282,7 +299,9 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
         (s) => {
           s.live.extensionLastHeartbeat = now;
           s.live.extensionConnected = true;
-          if (body.desensitized || !body.url) {
+          if (body.desensitized || !body.url || isNsfwTarget({
+            url: body.url, title: body.title, customHashedDomains: s.rules.customNsfwHashes
+          }).blocked) {
             s.live.browserTitle = s.live.browserDomain = s.live.browserUrl = '';
           } else {
             s.live.browserUrl = String(body.url).slice(0, 300);
@@ -373,6 +392,7 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
       let ok = false;
       const state = store.mutate(
         (s) => {
+          s.pendingReviews = activeReviews(s);
           const idx = reviewId
             ? s.pendingReviews.findIndex((r) => r.id === reviewId)
             : s.pendingReviews.length > 0
@@ -386,10 +406,11 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
           ok = true;
           if (decision === 'approve') {
             s.tempPasses.push({
+              reviewId: item.id,
               targetKey: item.targetKey,
               title: item.title,
               expiresAt: Date.now() + mins * 60_000,
-              note: note || `猫猫批准放行 ${mins} 分钟`
+              note: note || `大肥鱼批准放行 ${mins} 分钟`
             });
             if (addWhitelist) {
               if (item.kind === 'bilibili' && item.uploader && !s.rules.whitelistUploaders.includes(item.uploader)) {
@@ -403,11 +424,11 @@ export async function handleDaemonHttpRequest({ req, res, store, port, snapshots
                 }
               }
             }
-            recordRecentEvent(s, 'review_approved', `猫猫批准放行《${item.title.slice(0, 32)}》${mins} 分钟`);
-            msg = `已批准《${item.title}》限时放行 ${mins} 分钟${addWhitelist ? '并加入学习白名单' : ''}！刷新浏览器页面即可直接观看。`;
+            recordRecentEvent(s, 'review_approved', `大肥鱼批准放行《${item.title.slice(0, 32)}》${mins} 分钟`);
+            msg = `已批准《${item.title}》限时放行 ${mins} 分钟${addWhitelist ? '并加入学习白名单' : ''}！待审页会自动返回，必要时可重新打开原页面。`;
           } else {
             s.focus.strikeLevel = Math.min(3, Math.max(1, s.focus.strikeLevel));
-            recordRecentEvent(s, 'review_rejected', `猫猫驳回灰区请求《${item.title.slice(0, 32)}》`);
+            recordRecentEvent(s, 'review_rejected', `大肥鱼驳回灰区请求《${item.title.slice(0, 32)}》`);
             msg = `已驳回《${item.title}》的放行申请。${note || '乖，先把这轮复习做完再看哦～'}`;
           }
           s.live.mood = computeMood(s);

@@ -79,6 +79,8 @@
       overflow: auto;
       margin-top: 12px;
     }
+    #protection { margin: 6px 0 10px; color: #c5dcf5; }
+    #status[data-warning] { color: #ffd099; }
     #bars {
       display: flex;
       gap: 4px;
@@ -122,6 +124,8 @@
     </button>
   </header>
   <div id="status" role="status">正在连接本地守护…</div>
+  <div id="protection"></div>
+  <button id="shield-test" type="button">在新标签页测试护盾</button>
   <main hidden>
     <section>
       <div id="ring">

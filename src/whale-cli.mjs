@@ -3,7 +3,7 @@
  * 大肥鱼专注守护与桌宠统一 CLI（v1.2.0，供 DeepSeek Harness Skill 或终端直接调用）
  * 用法：
  *   node src/whale-cli.mjs subjects [list|save|rename|delete] [科目] [关键词或新名称]
- *   node src/whale-cli.mjs status
+ *   node src/whale-cli.mjs status [--brief]
  *   node src/whale-cli.mjs report
  *   node src/whale-cli.mjs start <科目> [分钟] [--paper]
  *   node src/whale-cli.mjs paper <on|off>
@@ -32,7 +32,11 @@ async function req(url, method = 'GET', body = null) {
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(5000)
   });
-  if (!res.ok) throw Error((await res.json().catch(() => null))?.error || '请求失败 HTTP ' + res.status);
+  if (!res.ok) {
+    const error = Error((await res.json().catch(() => null))?.error || '请求失败 HTTP ' + res.status);
+    error.status = res.status;
+    throw error;
+  }
   const text = await res.text();
   try {
     return JSON.parse(text);
@@ -43,6 +47,24 @@ async function req(url, method = 'GET', body = null) {
 
 async function main() {
   if (!cmd || cmd === 'status') {
+    if (rest.includes('--brief')) {
+      const check = async (url) => {
+        try { return await req(url); }
+        catch (e) {
+          const reason = e.status === 403 ? 'not_authorized' : e.code === 'ENOENT' ? 'not_started_or_wrong_directory' : 'unreachable';
+          return { ok: false, reason };
+        }
+      };
+      const [guard, pet] = await Promise.all([check(GUARD + '/status'), check(PET + '/ctrl/status')]);
+      console.log(JSON.stringify({
+        guard: guard.ok ? 'online' : guard.reason,
+        petService: pet.ok ? 'online' : pet.reason,
+        petWindow: pet.ok ? Boolean(pet.petConnected && pet.petInWindow) : null,
+        focusActive: guard.ok ? Boolean(guard.state.focus.active) : null,
+        extensionConnected: guard.ok ? Boolean(guard.state.live.extensionConnected) : null,
+      }));
+      return;
+    }
     const [g, p] = await Promise.all([
       req(`${GUARD}/status`).catch(() => null),
       req(`${PET}/ctrl/status`).catch(() => null)

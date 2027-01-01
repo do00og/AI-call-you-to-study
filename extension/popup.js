@@ -23,6 +23,9 @@ goal.onchange = () => {
 };
 function render(data) {
   const { days, subject, paper, pending, purify, minutes, rest } = data;
+  el('status').removeAttribute('data-warning');
+  const label = value => value == null ? '未知' : value ? '已开启' : '已暂停';
+  el('protection').textContent = '24 小时护盾' + label(data.shield) + ' · 陌生站点送审' + label(data.unknownGate);
   const today = days.at(-1);
   seconds = today.seconds;
   el('status').textContent = subject
@@ -32,7 +35,7 @@ function render(data) {
   el('rounds').textContent = ' · 完成 ' + today.rounds + ' 轮';
   progress();
   el('pending').textContent = '待审理 ' + pending + ' 条';
-  el('purify').textContent = 'B 站净化 · ' + (purify ? '开启' : '关闭');
+  el('purify').textContent = 'B 站净化 · ' + (!purify ? '关闭' : subject ? '开启' : '专注时开启');
   el('tip').textContent =
     '下轮建议专注 ' + minutes + ' 分钟，休息 ' + rest + ' 分钟。';
   el('total').textContent =
@@ -89,16 +92,20 @@ async function load() {
     document.querySelector('main').hidden = false;
   } catch (error) {
     document.querySelector('main').hidden = true;
+    el('status').setAttribute('data-warning', '');
+    const {rules} = await chrome.storage.local.get('rules');
+    el('protection').textContent = (rules?.nsfw24hShieldEnabled === false ? '护盾已暂停。' : '仅本地护盾生效。') + '陌生站点送审和专注联动需要桌面守护。';
     el('status').textContent =
       error.message === '404'
         ? '请更新并重启守护进程。'
         : error.message === '403'
-          ? '连接未授权，请重新配对扩展。'
-          : '未连接，请启动大肥鱼后刷新。';
+          ? '配对失败，请确认扩展和桌面守护来自同一目录。'
+          : '守护未连接，请双击「启动大肥鱼.bat」后刷新。';
   } finally {
     el('refresh').disabled = false;
   }
 }
 el('refresh').onclick = load;
+el('shield-test').onclick = () => chrome.tabs.create({url: 'https://whale-shield-test.invalid/'});
 load();
 setInterval(load, 15000);
